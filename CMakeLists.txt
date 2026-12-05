@@ -39,6 +39,12 @@ foreach(copy 0 1 2 3)
 	list(APPEND FASTPPU_OBJECTS $<TARGET_OBJECTS:fastppu${copy}>)
 endforeach()
 
+# The recompilers' backends for the host
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+	set(CHIP_JIT_SOURCES src/chips/gsu_jit/x64/backend.c src/chips/sa1_jit/x64/backend.c)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+	set(CHIP_JIT_SOURCES src/chips/gsu_jit/a64/backend.c src/chips/sa1_jit/a64/backend.c)
+endif()
 add_library(arq_snes STATIC
 	src/bus.c
 	src/cheat.c
@@ -58,6 +64,7 @@ add_library(arq_snes STATIC
 	src/chips/sa1fast.c
 	src/chips/sa1block.c
 	src/chips/gsu.c
+	${CHIP_JIT_SOURCES}
 	src/chips/cx4.c
 	src/chips/spc7110.c
 	src/chips/rtc.c
@@ -108,7 +115,7 @@ if(ARQ_SNES_GPU AND SNESRUN_GPU)
 endif()
 
 # snesrun-dot: the PPU drawing one dot at a time, the reference the spans are checked against.
-add_library(arq_snes-dot STATIC EXCLUDE_FROM_ALL src/bus.c src/cheat.c src/cart.c src/cpu.c src/dsp.c src/input.c src/mix.c src/ppu.c src/fastppu.c ${FASTPPU_OBJECTS} src/smp.c src/state.c src/system.c src/chips/necdsp.c src/chips/sa1.c src/chips/sa1fast.c src/chips/sa1block.c src/chips/gsu.c src/chips/cx4.c src/chips/spc7110.c src/chips/rtc.c src/chips/st018.c src/chips/bsx.c src/chips/sufami.c src/chips/icd.c src/chips/msu1.c src/chips/competition.c src/chips/pirate.c src/chips/sgb.c src/chips/obc1.c src/chips/sdd1.c)
+add_library(arq_snes-dot STATIC EXCLUDE_FROM_ALL src/bus.c src/cheat.c src/cart.c src/cpu.c src/dsp.c src/input.c src/mix.c src/ppu.c src/fastppu.c ${FASTPPU_OBJECTS} src/smp.c src/state.c src/system.c src/chips/necdsp.c src/chips/sa1.c src/chips/sa1fast.c src/chips/sa1block.c src/chips/gsu.c ${CHIP_JIT_SOURCES} src/chips/cx4.c src/chips/spc7110.c src/chips/rtc.c src/chips/st018.c src/chips/bsx.c src/chips/sufami.c src/chips/icd.c src/chips/msu1.c src/chips/competition.c src/chips/pirate.c src/chips/sgb.c src/chips/obc1.c src/chips/sdd1.c)
 target_compile_definitions(arq_snes-dot PRIVATE ARQ_SNES_DOT)
 target_link_libraries(arq_snes-dot arqulators-gb arqulators-emit arqulators-common Threads::Threads)
 add_executable(snesrun-dot EXCLUDE_FROM_ALL tests/snesrun.c)

@@ -14,11 +14,7 @@
 #include <stddef.h>
 #include <sys/mman.h>
 
-#if defined(__x86_64__)
-#include "x64/emit.h"
-#else
-#include "a64/emit.h"
-#endif
+#include "gsu_jit-internal.h"
 
 enum { JIT_CODE_SIZE = 16 << 20, JIT_BLOCK_MAX = 48, JIT_BYTES = 96, JIT_SET_BITS = 13, JIT_TABLE = 4 << JIT_SET_BITS };
 
@@ -27,9 +23,9 @@ bool gsuJitEnabled = true;
 static uint8_t* jitCode;
 static uint8_t* jitStart;  // past the trampolines
 static uint8_t* jitFree;
-static void (*jitEnter)(const void* code, u64 until);
-static const uint8_t* jitExit;
-static const uint8_t* jitExitState;
+void (*gsuJitEnter)(const void* code, u64 until);
+const uint8_t* gsuJitExit;
+const uint8_t* gsuJitExitState;
 
 // What an exit leaves, for one that only names its index: R15, the pipeline, the opcode run before
 // (if it was in the block) and the prefix pending.
@@ -42,7 +38,7 @@ static struct JitExitInfo {
 } jitExits[1 << 17];
 static u32 jitExitCount;
 
-static void jitApplyExit(u32 i) {
+void gsuJitApplyExit(u32 i) {
 	const struct JitExitInfo* x = &jitExits[i];
 	gsu.r[15] = x->pc;
 	gsu.pipeline = x->pipe;
@@ -85,14 +81,14 @@ static u32 jitEpoch = 1;
 // Bumped when the cache is flushed or moved, or the clock speed or multiplier changes: chains hold
 // until then, but one to a block in the cache is dropped when a line the block could reach is filled
 // or written (jitLineSlots).
-static u32 jitChainEpoch = 1;
+u32 gsuJitChainEpoch = 1;
 enum { JIT_LINE_SLOTS = 256 };
 static struct JitSlot* jitLineSlots[32][JIT_LINE_SLOTS];
 static u32 jitLineSlotCount[32];  // more than JIT_LINE_SLOTS: some weren't kept
 
 static void gsuJitInvalidate(void) {
 	jitEpoch++;
-	jitChainEpoch++;
+	gsuJitChainEpoch++;
 	memset(jitLineSlotCount, 0, sizeof(jitLineSlotCount));
 }
 
@@ -102,24 +98,15 @@ static void gsuJitDrop(void) {
 	jitGen++;
 }
 
-// Blocks chained: an exit to a known R15 and pipeline jumps to the block for them, found when the
-// loop first went there in the same cache epoch. The exit names its slot as it returns, for the loop
-// to fill.
-static struct JitSlot {
-	u32 epoch;
-	u32 pc;
-	const void* target;
-	u8 pipe;
-	bool dynamic;  // R15 from a register: pc is the last one found for it
-} jitSlots[1 << 16];
+static struct JitSlot jitSlots[1 << 16];
 static u32 jitSlotCount;
-static struct JitSlot* jitLastSlot;
+struct JitSlot* gsuJitLastSlot;
 
 static void gsuJitLine(u32 line) {
 	jitEpoch++;
 	u32 count = jitLineSlotCount[line];
 	if (count > JIT_LINE_SLOTS) {
-		jitChainEpoch++;
+		gsuJitChainEpoch++;
 		memset(jitLineSlotCount, 0, sizeof(jitLineSlotCount));
 		return;
 	}
@@ -140,498 +127,17 @@ static void jitLinkLines(struct JitSlot* slot, u32 offset) {
 	}
 }
 
-#define GOFF(field) ((u32) offsetof(struct Gsu, field))
-
-// --- Backend ---
-
-static struct Emitter jitE;
-
-#if defined(__x86_64__)
-
-// rbx the GSU, r12 its clock, r13 the clock it runs up to; values in eax, ecx, edx, esi, edi, r8d.
-// Value 6 is SFR, kept in rbp while blocks run.
-static const int jReg[7] = { RAX, RCX, RDX, RSI, RDI, R8, RBP };
-#define J_BASE RBX
-#define J_CLOCK R12
-#define J_UNTIL R13
-#define J_EPOCH R14
-
-static void jMov(int d, int a) {
-	xMovRR(&jitE, 4, jReg[d], jReg[a]);
-}
-
-static void jMovI(int d, u32 imm) {
-	xMovIKeepFlags(&jitE, jReg[d], imm);
-}
-
-static void jLd(int width, int d, u32 off) {
-	if (width == 4) {
-		xLoad(&jitE, 4, jReg[d], M(J_BASE, off));
-	} else {
-		xMovzx(&jitE, jReg[d], width, M(J_BASE, off));
-	}
-}
-
-static void jSt(int width, u32 off, int s) {
-	xStore(&jitE, width, M(J_BASE, off), jReg[s]);
-}
-
-static void jStI(int width, u32 off, u32 imm) {
-	xStoreI(&jitE, width, M(J_BASE, off), imm);
-}
-
-enum { J_ADD, J_SUB, J_AND, J_OR, J_XOR };
-static const int jAluX[5] = { X_ADD, X_SUB, X_AND, X_OR, X_XOR };
-
-static void jAlu(int op, int d, int a, int b) {
-	if (d == b && d != a) {
-		// d = a op d: only commutative ones come this way.
-		xAluRR(&jitE, jAluX[op], 4, R(jReg[d]), jReg[a]);
-		return;
-	}
-	xMovRR(&jitE, 4, jReg[d], jReg[a]);
-	xAluRR(&jitE, jAluX[op], 4, R(jReg[d]), jReg[b]);
-}
-
-static void jAluI(int op, int d, int a, u32 imm) {
-	xMovRR(&jitE, 4, jReg[d], jReg[a]);
-	xAluI(&jitE, jAluX[op], 4, R(jReg[d]), (int32_t) imm);
-}
-
-enum { J_LSL, J_LSR, J_ASR };
-
-static void jShift(int op, int d, int a, int amount) {
-	static const int x[3] = { X_SHL, X_SHR, X_SAR };
-	xMovRR(&jitE, 4, jReg[d], jReg[a]);
-	xShiftI(&jitE, x[op], 4, R(jReg[d]), amount);
-}
-
-enum { J_SXTB, J_SXTH, J_UXTB, J_UXTH };
-
-static void jExt(int kind, int d, int a) {
-	if (kind == J_SXTB || kind == J_SXTH) {
-		xMovsx(&jitE, jReg[d], kind == J_SXTB ? 1 : 2, R(jReg[a]));
-	} else {
-		xMovzx(&jitE, jReg[d], kind == J_UXTB ? 1 : 2, R(jReg[a]));
-	}
-}
-
-static void jMul(int d, int a, int b) {
-	xMovRR(&jitE, 4, jReg[d], jReg[a]);
-	xImul(&jitE, 4, jReg[d], R(jReg[b]));
-}
-
-// d = (a != 0) or (a == 0).
-static void jSetNe0(int d, int a) {
-	xTest(&jitE, 4, R(jReg[a]), jReg[a]);
-	xSetcc(&jitE, CC_NE, R(jReg[d]));
-	xMovzx(&jitE, jReg[d], 1, R(jReg[d]));
-}
-
-static void jSetEq0(int d, int a) {
-	xTest(&jitE, 4, R(jReg[a]), jReg[a]);
-	xSetcc(&jitE, CC_E, R(jReg[d]));
-	xMovzx(&jitE, jReg[d], 1, R(jReg[d]));
-}
-
-// Forward branches, patched with jPatchHere.
-static uint8_t* jBranchZ(int a) {
-	xTest(&jitE, 4, R(jReg[a]), jReg[a]);
-	return xJcc(&jitE, CC_E, NULL);
-}
-
-static uint8_t* jBranchNZ(int a) {
-	xTest(&jitE, 4, R(jReg[a]), jReg[a]);
-	return xJcc(&jitE, CC_NE, NULL);
-}
-
-static void jPatchHere(uint8_t* site) {
-	patchHere(&jitE, site);
-}
-
-static void jPatchTo(uint8_t* site, const void* target) {
-	patchRel32(site, target);
-}
-
-// To the site's target when the GSU is past the clock it runs up to.
-static uint8_t* jDeadline(void) {
-	xAluRR(&jitE, X_CMP, 8, R(J_UNTIL), J_CLOCK);
-	return xJcc(&jitE, CC_B, NULL);
-}
-
-// An exit that names its JitExitInfo.
-static void jExitInfo(u32 index) {
-	xMovIKeepFlags(&jitE, RDI, index);
-	xJmp(&jitE, jitExitState);
-}
-
-static void jClockAdd(u64 amount) {
-	if (amount < 0x80000000u) {
-		xAluI(&jitE, X_ADD, 8, R(J_CLOCK), (int32_t) amount);
-	} else {
-		xMovI64(&jitE, R9, amount);
-		xAluRR(&jitE, X_ADD, 8, R(J_CLOCK), R9);
-	}
-}
-
-static void jCallI(const void* fn, u32 imm) {
-	xMovIKeepFlags(&jitE, RDI, imm);
-	xMovI64(&jitE, R11, (u64) (uintptr_t) fn);
-	xCallR(&jitE, R11);
-}
-
-static void jCallR(const void* fn, int a) {
-	xMovRR(&jitE, 4, RDI, jReg[a]);
-	xMovI64(&jitE, R11, (u64) (uintptr_t) fn);
-	xCallR(&jitE, R11);
-}
-
-// A call to a C function that returns a value, into value 0 (eax).
-static void jCallV(const void* fn) {
-	xMovI64(&jitE, R11, (u64) (uintptr_t) fn);
-	xCallR(&jitE, R11);
-}
-
-static uint8_t* jJump(void) {
-	return xJmp(&jitE, NULL);
-}
-
-static void jJumpExit(void) {
-	xJmp(&jitE, jitExit);
-}
-
-static void jJumpTo(const void* target) {
-	xJmp(&jitE, target);
-}
-
-// To the slot's block if it was found in this epoch (and for R15 in a, if a >= 0); on, if not, with
-// the slot named.
-static void jChain(struct JitSlot* slot, int a) {
-	xMovI64(&jitE, R11, (u64) (uintptr_t) slot);
-	uint8_t* other = NULL;
-	if (a >= 0) {
-		xAluRM(&jitE, X_CMP, 4, jReg[a], M(R11, offsetof(struct JitSlot, pc)));
-		other = xJcc(&jitE, CC_NE, NULL);
-	}
-	xAluRM(&jitE, X_CMP, 4, J_EPOCH, M(R11, 0));
-	uint8_t* miss = xJcc(&jitE, CC_NE, NULL);
-	xJmpM(&jitE, M(R11, offsetof(struct JitSlot, target)));
-	patchHere(&jitE, miss);
-	if (other) {
-		patchHere(&jitE, other);
-	}
-	xMovI64(&jitE, R10, (u64) (uintptr_t) &jitLastSlot);
-	xStore(&jitE, 8, M(R10, 0), R11);
-}
-
-// To the site's target if a equals imm, or is at most imm (unsigned).
-static uint8_t* jBranchEqI(int a, u32 imm) {
-	xAluI(&jitE, X_CMP, 4, R(jReg[a]), (int32_t) imm);
-	return xJcc(&jitE, CC_E, NULL);
-}
-
-// The clock out to gsu.th.clock for a C function that moves it on, and back.
-static void jClockOut(void) {
-	xStore(&jitE, 8, M(J_BASE, GOFF(th.clock)), J_CLOCK);
-}
-
-static void jClockIn(void) {
-	xLoad(&jitE, 8, J_CLOCK, M(J_BASE, GOFF(th.clock)));
-}
-
-// void enter(code, until): the state's registers loaded, the block jumped to; the exit stores the
-// clock back and returns.
-static void jTrampolines(void) {
-	jitEnter = (void (*)(const void*, u64)) jitE.p;
-	xPush(&jitE, RBX);
-	xPush(&jitE, RBP);
-	xPush(&jitE, R12);
-	xPush(&jitE, R13);
-	xPush(&jitE, R14);
-	xPush(&jitE, R15);
-	xAluI(&jitE, X_SUB, 8, R(RSP), 8);
-	xMovI64(&jitE, J_BASE, (u64) (uintptr_t) &gsu);
-	xLoad(&jitE, 8, J_CLOCK, M(J_BASE, GOFF(th.clock)));
-	xMovRR(&jitE, 8, J_UNTIL, RSI);
-	xMovzx(&jitE, RBP, 2, M(J_BASE, GOFF(sfr)));
-	xMovI64(&jitE, R11, (u64) (uintptr_t) &jitChainEpoch);
-	xLoad(&jitE, 4, J_EPOCH, M(R11, 0));
-	xJmpR(&jitE, RDI);
-	jitExitState = jitE.p;
-	xStore(&jitE, 2, M(J_BASE, GOFF(sfr)), RBP);
-	xStore(&jitE, 8, M(J_BASE, GOFF(th.clock)), J_CLOCK);
-	xMovI64(&jitE, R11, (u64) (uintptr_t) jitApplyExit);
-	xCallR(&jitE, R11);
-	uint8_t* done = xJmp(&jitE, NULL);
-	jitExit = jitE.p;
-	xStore(&jitE, 2, M(J_BASE, GOFF(sfr)), RBP);
-	xStore(&jitE, 8, M(J_BASE, GOFF(th.clock)), J_CLOCK);
-	patchHere(&jitE, done);
-	xAluI(&jitE, X_ADD, 8, R(RSP), 8);
-	xPop(&jitE, R15);
-	xPop(&jitE, R14);
-	xPop(&jitE, R13);
-	xPop(&jitE, R12);
-	xPop(&jitE, RBP);
-	xPop(&jitE, RBX);
-	xRet(&jitE);
-}
-
-static void jFlush(uint8_t* start, uint8_t* end) {
-	(void) start;
-	(void) end;
-}
-
-#else
-
-// x19 the GSU, x20 its clock, x21 the clock it runs up to; values in w9-w14; w16 and w17 scratch.
-// Value 6 is SFR, kept in w24 while blocks run.
-static const int jReg[7] = { 9, 10, 11, 12, 13, 14, 24 };
-#define J_BASE 19
-#define J_CLOCK 20
-#define J_UNTIL 21
-#define J_EPOCH 22
-#define J_TMP 16
-#define J_TMP2 17
-
-static void jMov(int d, int a) {
-	aMov(&jitE, jReg[d], jReg[a]);
-}
-
-static void jMovI(int d, u32 imm) {
-	aMovImm(&jitE, jReg[d], imm);
-}
-
-static void jLd(int width, int d, u32 off) {
-	if (width == 1) {
-		aLdrb(&jitE, jReg[d], J_BASE, off);
-	} else if (width == 2) {
-		aLdrh(&jitE, jReg[d], J_BASE, off);
-	} else {
-		aLdr(&jitE, jReg[d], J_BASE, off);
-	}
-}
-
-static void jSt(int width, u32 off, int s) {
-	if (width == 1) {
-		aStrb(&jitE, jReg[s], J_BASE, off);
-	} else if (width == 2) {
-		aStrh(&jitE, jReg[s], J_BASE, off);
-	} else {
-		aStr(&jitE, jReg[s], J_BASE, off);
-	}
-}
-
-static void jStI(int width, u32 off, u32 imm) {
-	int r = ZR;
-	if (imm) {
-		aMovImm(&jitE, J_TMP, imm);
-		r = J_TMP;
-	}
-	if (width == 1) {
-		aStrb(&jitE, r, J_BASE, off);
-	} else if (width == 2) {
-		aStrh(&jitE, r, J_BASE, off);
-	} else {
-		aStr(&jitE, r, J_BASE, off);
-	}
-}
-
-enum { J_ADD, J_SUB, J_AND, J_OR, J_XOR };
-static const uint32_t jAluA[5] = { A_ADD, A_SUB, A_AND, A_ORR, A_EOR };
-
-static void jAlu(int op, int d, int a, int b) {
-	aDp(&jitE, jAluA[op], jReg[d], jReg[a], jReg[b], S_LSL, 0);
-}
-
-static void jAluI(int op, int d, int a, u32 imm) {
-	aMovImm(&jitE, J_TMP, imm);
-	aDp(&jitE, jAluA[op], jReg[d], jReg[a], J_TMP, S_LSL, 0);
-}
-
-enum { J_LSL, J_LSR, J_ASR };
-
-static void jShift(int op, int d, int a, int amount) {
-	if (op == J_LSL) {
-		aLslImm(&jitE, jReg[d], jReg[a], amount);
-	} else if (op == J_LSR) {
-		aLsrImm(&jitE, jReg[d], jReg[a], amount);
-	} else {
-		aAsrImm(&jitE, jReg[d], jReg[a], amount);
-	}
-}
-
-enum { J_SXTB, J_SXTH, J_UXTB, J_UXTH };
-
-static void jExt(int kind, int d, int a) {
-	if (kind == J_SXTB) {
-		aSxtb(&jitE, jReg[d], jReg[a]);
-	} else if (kind == J_SXTH) {
-		aSxth(&jitE, jReg[d], jReg[a]);
-	} else if (kind == J_UXTB) {
-		aUbfx(&jitE, jReg[d], jReg[a], 0, 8);
-	} else {
-		aUxth(&jitE, jReg[d], jReg[a]);
-	}
-}
-
-static void jMul(int d, int a, int b) {
-	aMadd(&jitE, jReg[d], jReg[a], jReg[b], ZR);
-}
-
-static void jSetNe0(int d, int a) {
-	aDpImm(&jitE, A_SUBS_IMM, ZR, jReg[a], 0);
-	aCset(&jitE, jReg[d], C_NE);
-}
-
-static void jSetEq0(int d, int a) {
-	aDpImm(&jitE, A_SUBS_IMM, ZR, jReg[a], 0);
-	aCset(&jitE, jReg[d], C_EQ);
-}
-
-static uint8_t* jBranchZ(int a) {
-	return aCbz(&jitE, jReg[a], NULL);
-}
-
-static uint8_t* jBranchNZ(int a) {
-	return aCbnz(&jitE, jReg[a], NULL);
-}
-
-static void jPatchHere(uint8_t* site) {
-	patchHere(&jitE, site);
-}
-
-static void jPatchTo(uint8_t* site, const void* target) {
-	patchBranch(site, target);
-}
-
-static uint8_t* jDeadline(void) {
-	aDp(&jitE, A_SUBS | W64, ZR, J_UNTIL, J_CLOCK, S_LSL, 0);
-	return aBcond(&jitE, C_LO, NULL);
-}
-
-static void jExitInfo(u32 index) {
-	aMovImm(&jitE, 0, index);
-	aB(&jitE, jitExitState);
-}
-
-static void jClockAdd(u64 amount) {
-	aMovImm64(&jitE, J_TMP, amount);
-	aDp(&jitE, A_ADD | W64, J_CLOCK, J_CLOCK, J_TMP, S_LSL, 0);
-}
-
-static void jCallI(const void* fn, u32 imm) {
-	aMovImm(&jitE, 0, imm);
-	aMovImm64(&jitE, J_TMP, (u64) (uintptr_t) fn);
-	aBlr(&jitE, J_TMP);
-}
-
-static void jCallR(const void* fn, int a) {
-	aMov(&jitE, 0, jReg[a]);
-	aMovImm64(&jitE, J_TMP, (u64) (uintptr_t) fn);
-	aBlr(&jitE, J_TMP);
-}
-
-static void jCallV(const void* fn) {
-	aMovImm64(&jitE, J_TMP, (u64) (uintptr_t) fn);
-	aBlr(&jitE, J_TMP);
-	aMov(&jitE, jReg[0], 0);
-}
-
-static uint8_t* jJump(void) {
-	return aB(&jitE, NULL);
-}
-
-static void jJumpExit(void) {
-	aB(&jitE, jitExit);
-}
-
-static void jJumpTo(const void* target) {
-	aB(&jitE, target);
-}
-
-static void jChain(struct JitSlot* slot, int a) {
-	aMovImm64(&jitE, J_TMP, (u64) (uintptr_t) slot);
-	uint8_t* other = NULL;
-	if (a >= 0) {
-		aLdr(&jitE, J_TMP2, J_TMP, offsetof(struct JitSlot, pc));
-		aDp(&jitE, A_SUBS, ZR, J_TMP2, jReg[a], S_LSL, 0);
-		other = aBcond(&jitE, C_NE, NULL);
-	}
-	aLdr(&jitE, J_TMP2, J_TMP, 0);
-	aDp(&jitE, A_SUBS, ZR, J_TMP2, J_EPOCH, S_LSL, 0);
-	uint8_t* miss = aBcond(&jitE, C_NE, NULL);
-	aLdrX(&jitE, J_TMP2, J_TMP, offsetof(struct JitSlot, target));
-	aBr(&jitE, J_TMP2);
-	patchHere(&jitE, miss);
-	if (other) {
-		patchHere(&jitE, other);
-	}
-	aMovImm64(&jitE, J_TMP2, (u64) (uintptr_t) &jitLastSlot);
-	aStrX(&jitE, J_TMP, J_TMP2, 0);
-}
-
-static uint8_t* jBranchEqI(int a, u32 imm) {
-	aMovImm(&jitE, J_TMP, imm);
-	aDp(&jitE, A_SUBS, ZR, jReg[a], J_TMP, S_LSL, 0);
-	return aBcond(&jitE, C_EQ, NULL);
-}
-
-static void jClockOut(void) {
-	aStrX(&jitE, J_CLOCK, J_BASE, GOFF(th.clock));
-}
-
-static void jClockIn(void) {
-	aLdrX(&jitE, J_CLOCK, J_BASE, GOFF(th.clock));
-}
-
-static void jTrampolines(void) {
-	jitEnter = (void (*)(const void*, u64)) jitE.p;
-	aPush(&jitE, 29, 30, 64);
-	aStp(&jitE, 19, 20, 16);
-	aStp(&jitE, 21, 22, 32);
-	aStp(&jitE, 23, 24, 48);
-	aMovImm64(&jitE, J_BASE, (u64) (uintptr_t) &gsu);
-	aLdrX(&jitE, J_CLOCK, J_BASE, GOFF(th.clock));
-	aMovX(&jitE, J_UNTIL, 1);
-	aLdrh(&jitE, 24, J_BASE, GOFF(sfr));
-	aMovImm64(&jitE, J_TMP, (u64) (uintptr_t) &jitChainEpoch);
-	aLdr(&jitE, J_EPOCH, J_TMP, 0);
-	aBr(&jitE, 0);
-	jitExitState = jitE.p;
-	aStrh(&jitE, 24, J_BASE, GOFF(sfr));
-	aStrX(&jitE, J_CLOCK, J_BASE, GOFF(th.clock));
-	aMovImm64(&jitE, J_TMP, (u64) (uintptr_t) jitApplyExit);
-	aBlr(&jitE, J_TMP);
-	uint8_t* done = aB(&jitE, NULL);
-	jitExit = jitE.p;
-	aStrh(&jitE, 24, J_BASE, GOFF(sfr));
-	aStrX(&jitE, J_CLOCK, J_BASE, GOFF(th.clock));
-	patchHere(&jitE, done);
-	aLdp(&jitE, 23, 24, 48);
-	aLdp(&jitE, 21, 22, 32);
-	aLdp(&jitE, 19, 20, 16);
-	aPop(&jitE, 29, 30, 64);
-	aRet(&jitE);
-}
-
-static void jFlush(uint8_t* start, uint8_t* end) {
-	__builtin___clear_cache((char*) start, (char*) end);
-}
-
-#endif
-
-// --- Front end ---
+struct Emitter gsuJitE;
 
 // SFR's value register while blocks run; C functions find it in memory.
 #define J_SFRV 6
 
 static void jitSfrOut(void) {
-	jSt(2, GOFF(sfr), J_SFRV);
+	gsuEmitSt(2, GOFF(sfr), J_SFRV);
 }
 
 static void jitSfrIn(void) {
-	jLd(2, J_SFRV, GOFF(sfr));
+	gsuEmitLd(2, J_SFRV, GOFF(sfr));
 }
 
 // An instruction a block calls out for, with its state in memory, run as the interpreter runs it.
@@ -718,13 +224,13 @@ static u8 jitFetch(u32 address) {
 
 // The prefix written out as it is at s.
 static void jitWritePrefix(const struct JitState* s) {
-	jAluI(J_AND, J_SFRV, J_SFRV, ~(1u << SFR_B | 1u << SFR_ALT1 | 1u << SFR_ALT2) & 0xffff);
+	gsuEmitAluI(J_AND, J_SFRV, J_SFRV, ~(1u << SFR_B | 1u << SFR_ALT1 | 1u << SFR_ALT2) & 0xffff);
 	u32 bits = s->b << SFR_B | s->alt1 << SFR_ALT1 | s->alt2 << SFR_ALT2;
 	if (bits) {
-		jAluI(J_OR, J_SFRV, J_SFRV, bits);
+		gsuEmitAluI(J_OR, J_SFRV, J_SFRV, bits);
 	}
-	jStI(4, GOFF(sreg), s->sreg);
-	jStI(4, GOFF(dreg), s->dreg);
+	gsuEmitStI(4, GOFF(sreg), s->sreg);
+	gsuEmitStI(4, GOFF(dreg), s->dreg);
 }
 
 static bool jitClean(const struct JitState* s) {
@@ -735,10 +241,10 @@ static bool jitClean(const struct JitState* s) {
 // while a block runs (a block starts with it so, and jitOne leaves it so): only one pending is
 // written.
 static void jitWriteState(const struct JitState* s) {
-	jStI(2, GOFF(r[15]), s->pc & 0xffff);
-	jStI(1, GOFF(pipeline), s->pipe);
+	gsuEmitStI(2, GOFF(r[15]), s->pc & 0xffff);
+	gsuEmitStI(1, GOFF(pipeline), s->pipe);
 	if (s->last >= 0) {
-		jStI(1, GOFF(opcode), s->last);
+		gsuEmitStI(1, GOFF(opcode), s->last);
 	}
 	if (!jitClean(s)) {
 		jitWritePrefix(s);
@@ -750,7 +256,7 @@ static void jitExitStub(const struct JitState* s) {
 	struct JitExitInfo* x = &jitExits[jitExitCount];
 	*x = (struct JitExitInfo) { (u16) s->pc, (u16) (s->b << SFR_B | s->alt1 << SFR_ALT1 | s->alt2 << SFR_ALT2), s->pipe,
 		(u8) (s->last >= 0 ? s->last : 0), s->last >= 0, (u8) s->sreg, (u8) s->dreg };
-	jExitInfo(jitExitCount++);
+	gsuEmitExitInfo(jitExitCount++);
 }
 
 // The end of a block, to the state out: chained to the block for it when the prefix is clean.
@@ -759,9 +265,9 @@ static void jitExitTo(const struct JitState* out) {
 		struct JitSlot* slot = &jitSlots[jitSlotCount++];
 		*slot = (struct JitSlot) { 0, out->pc, NULL, out->pipe, false };
 		if (out->last >= 0) {
-			jStI(1, GOFF(opcode), out->last);
+			gsuEmitStI(1, GOFF(opcode), out->last);
 		}
-		jChain(slot, -1);
+		gsuEmitChain(slot, -1);
 	}
 	jitExitStub(out);
 }
@@ -772,16 +278,16 @@ static void jitExitR15(struct JitState* out, u32 n) {
 		struct JitSlot* slot = &jitSlots[jitSlotCount++];
 		*slot = (struct JitSlot) { 0, 0x10000, NULL, out->pipe, true };
 		if (out->last >= 0) {
-			jStI(1, GOFF(opcode), out->last);
+			gsuEmitStI(1, GOFF(opcode), out->last);
 		}
-		jLd(2, 0, GOFF(r[n]));
-		jChain(slot, 0);
+		gsuEmitLd(2, 0, GOFF(r[n]));
+		gsuEmitChain(slot, 0);
 	}
 	out->pc = 0;
 	jitWriteState(out);
-	jLd(2, 0, GOFF(r[n]));
-	jSt(2, GOFF(r[15]), 0);
-	jJumpExit();
+	gsuEmitLd(2, 0, GOFF(r[n]));
+	gsuEmitSt(2, GOFF(r[15]), 0);
+	gsuEmitJumpExit();
 }
 
 static void jitExitLater(uint8_t* site, const struct JitState* s) {
@@ -803,14 +309,14 @@ static void jitFetchStep(void) {
 	if (jf.rom) {
 		if (!jf.romIdle) {
 			jitFlush();
-			jLd(4, 0, GOFF(romcl));
-			uint8_t* skip = jBranchZ(0);
-			jClockOut();
+			gsuEmitLd(4, 0, GOFF(romcl));
+			uint8_t* skip = gsuEmitBranchZ(0);
+			gsuEmitClockOut();
 			jitSfrOut();
-			jCallV((const void*) jitRomWait);
+			gsuEmitCallV((const void*) jitRomWait);
 			jitSfrIn();
-			jClockIn();
-			jPatchHere(skip);
+			gsuEmitClockIn();
+			gsuEmitPatchHere(skip);
 			jf.romIdle = true;
 		}
 		jf.pending += jf.clsr ? 5 : 6;
@@ -827,48 +333,48 @@ static void jitFlush(void) {
 	if (!jf.pending) {
 		return;
 	}
-	jLd(4, 0, GOFF(romcl));
-	jLd(4, 1, GOFF(ramcl));
-	jAlu(J_OR, 0, 0, 1);
-	uint8_t* skip = jBranchZ(0);
+	gsuEmitLd(4, 0, GOFF(romcl));
+	gsuEmitLd(4, 1, GOFF(ramcl));
+	gsuEmitAlu(J_OR, 0, 0, 1);
+	uint8_t* skip = gsuEmitBranchZ(0);
 	jitSfrOut();
-	jCallI((const void*) stepBuffers, jf.pending);
+	gsuEmitCallI((const void*) stepBuffers, jf.pending);
 	jitSfrIn();
-	jPatchHere(skip);
-	jClockAdd(gsu.th.scalar * jf.pending);
+	gsuEmitPatchHere(skip);
+	gsuEmitClockAdd(gsu.th.scalar * jf.pending);
 	jf.pending = 0;
 }
 
 // A register into d: R15 is the compile-time address it holds.
 static void jitReadR(int d, u32 n, u32 r15) {
 	if (n == 15) {
-		jMovI(d, r15 & 0xffff);
+		gsuEmitMovI(d, r15 & 0xffff);
 	} else {
-		jLd(2, d, GOFF(r[n]));
+		gsuEmitLd(2, d, GOFF(r[n]));
 	}
 }
 
 // v into Rn (n < 15), as setR: marked written; R14 starts a ROM buffer read at the instruction's end.
 static void jitWriteR(u32 n, int v) {
-	jSt(2, GOFF(r[n]), v);
+	gsuEmitSt(2, GOFF(r[n]), v);
 	// Below R14 the mark is never cleared, and blocks are dropped on power and state loads.
 	if (n != 14 && !(n < 14 && gsu.modified[n])) {
-		jStI(1, GOFF(modified[n]), 1);
+		gsuEmitStI(1, GOFF(modified[n]), 1);
 	}
 }
 
 static void jitEndR14(void) {
 	jf.romIdle = false;
 	jitFlush();
-	jAluI(J_OR, J_SFRV, J_SFRV, 1u << SFR_R);
-	jStI(4, GOFF(romcl), jf.clsr ? 5 : 6);
-	jStI(1, GOFF(modified[14]), 0);
+	gsuEmitAluI(J_OR, J_SFRV, J_SFRV, 1u << SFR_R);
+	gsuEmitStI(4, GOFF(romcl), jf.clsr ? 5 : 6);
+	gsuEmitStI(1, GOFF(modified[14]), 0);
 }
 
 // The flags in mask set from the bits in register f (already in place).
 static void jitSetFlags(u32 mask, int f) {
-	jAluI(J_AND, J_SFRV, J_SFRV, ~mask & 0xffff);
-	jAlu(J_OR, J_SFRV, J_SFRV, f);
+	gsuEmitAluI(J_AND, J_SFRV, J_SFRV, ~mask & 0xffff);
+	gsuEmitAlu(J_OR, J_SFRV, J_SFRV, f);
 }
 
 enum { JIT_FLAGS = 1u << SFR_S | 1u << SFR_Z | 1u << SFR_CY | 1u << SFR_OV };
@@ -897,20 +403,20 @@ static u32 jitFlagReads(const struct JitState* s) {
 
 // S and Z from the 16-bit value in v, into f (scratch t).
 static void jitSZ(int f, int v, int t) {
-	jShift(J_LSR, f, v, 15);
-	jShift(J_LSL, f, f, SFR_S);
-	jExt(J_UXTH, t, v);
-	jSetEq0(t, t);
-	jShift(J_LSL, t, t, SFR_Z);
-	jAlu(J_OR, f, f, t);
+	gsuEmitShift(J_LSR, f, v, 15);
+	gsuEmitShift(J_LSL, f, f, SFR_S);
+	gsuEmitExt(J_UXTH, t, v);
+	gsuEmitSetEq0(t, t);
+	gsuEmitShift(J_LSL, t, t, SFR_Z);
+	gsuEmitAlu(J_OR, f, f, t);
 }
 
 // A flag bit from whether v & mask is nonzero, ORed into f (scratch t).
 static void jitFlagIf(int f, int v, u32 mask, u32 bit, int t) {
-	jAluI(J_AND, t, v, mask);
-	jSetNe0(t, t);
-	jShift(J_LSL, t, t, bit);
-	jAlu(J_OR, f, f, t);
+	gsuEmitAluI(J_AND, t, v, mask);
+	gsuEmitSetNe0(t, t);
+	gsuEmitShift(J_LSL, t, t, bit);
+	gsuEmitAlu(J_OR, f, f, t);
 }
 
 // The destination written, as SET_DR; false if it is R15, which the block doesn't do.
@@ -997,7 +503,7 @@ static void jitRegsReset(struct JitState* s) {
 // PIPE: the pipeline's byte is the operand, the next one is fetched.
 static u8 jitPipe(struct JitState* s) {
 	u8 operand = s->pipe;
-	jStI(1, GOFF(pipeOut), operand);
+	gsuEmitStI(1, GOFF(pipeOut), operand);
 	s->pc = (u16) (s->pc + 1);
 	jitFetchStep();
 	s->pipe = jitFetch(s->pc);
@@ -1008,8 +514,8 @@ static u8 jitPipe(struct JitState* s) {
 // opcode as the loop would.
 static void jitGoTo(const struct JitState* out, u8 op) {
 	if (out->pc == jf.start && out->pipe == jf.startPipe && jitClean(out)) {
-		jStI(1, GOFF(opcode), op);
-		jJumpTo(jf.startCode);
+		gsuEmitStI(1, GOFF(opcode), op);
+		gsuEmitJumpTo(jf.startCode);
 		return;
 	}
 	jitExitTo(out);
@@ -1021,12 +527,12 @@ static void jitCallOut(const struct JitState* s, u8 op) {
 	if (!jitClean(s)) {
 		jitWritePrefix(s);
 	}
-	jStI(2, GOFF(r[15]), s->pc & 0xffff);
-	jClockOut();
+	gsuEmitStI(2, GOFF(r[15]), s->pc & 0xffff);
+	gsuEmitClockOut();
 	jitSfrOut();
-	jCallI((const void*) jitOne, op);
+	gsuEmitCallI((const void*) jitOne, op);
 	jitSfrIn();
-	jClockIn();
+	gsuEmitClockIn();
 	jf.romIdle = false;
 }
 
@@ -1145,15 +651,15 @@ static void jitPlotLoop(u32 start) {
 // A C function's call that steps the clock and the buffers.
 static void jitTimedCall(const void* fn, u32 v) {
 	jitFlush();
-	jClockOut();
+	gsuEmitClockOut();
 	jitSfrOut();
-	jCallI(fn, v);
+	gsuEmitCallI(fn, v);
 	jitSfrIn();
-	jClockIn();
+	gsuEmitClockIn();
 }
 
 static void jitRam(bool load, u32 n, u32 address) {
-	jStI(2, GOFF(ramaddr), address);
+	gsuEmitStI(2, GOFF(ramaddr), address);
 	jitTimedCall(load ? (const void*) jitLoad : (const void*) jitStore, address | n << 16);
 }
 
@@ -1202,16 +708,16 @@ static bool jitInstruction(struct JitState* s) {
 	if (op == 0x4c && !s->alt1) {
 		// plot, then R1 + 1
 		jitFlush();
-		jCallV((const void*) jitPlot);
-		uint8_t* flushes = jBranchZ(0);
-		jLd(2, 0, GOFF(r[1]));
-		jAluI(J_ADD, 0, 0, 1);
-		jExt(J_UXTH, 0, 0);
+		gsuEmitCallV((const void*) jitPlot);
+		uint8_t* flushes = gsuEmitBranchZ(0);
+		gsuEmitLd(2, 0, GOFF(r[1]));
+		gsuEmitAluI(J_ADD, 0, 0, 1);
+		gsuEmitExt(J_UXTH, 0, 0);
 		jitWriteR(1, 0);
-		uint8_t* done = jJump();
-		jPatchHere(flushes);
+		uint8_t* done = gsuEmitJump();
+		gsuEmitPatchHere(flushes);
 		jitTimedCall((const void*) jitPlotFlushing, 0);
-		jPatchHere(done);
+		gsuEmitPatchHere(done);
 		jitRegsReset(s);
 		s->last = op;
 		s->pc = (u16) (s->pc + 1);
@@ -1236,7 +742,7 @@ static bool jitInstruction(struct JitState* s) {
 	if (op == 0x4e) {
 		// color / cmode
 		jitReadR(0, sr, s->pc);
-		jCallR(s->alt1 ? (const void*) jitCmode : (const void*) jitColor, 0);
+		gsuEmitCallR(s->alt1 ? (const void*) jitCmode : (const void*) jitColor, 0);
 		jitRegsReset(s);
 		s->last = op;
 		s->pc = (u16) (s->pc + 1);
@@ -1245,40 +751,40 @@ static bool jitInstruction(struct JitState* s) {
 	if ((op == 0xef && dr != 14 && dr != 15) || (op == 0xdf && (!s->alt2 || s->alt1))) {
 		// getb, getc and romb, once a ROM read under way is done.
 		jitFlush();
-		jLd(4, 0, GOFF(romcl));
-		uint8_t* done = jBranchZ(0);
-		jClockOut();
+		gsuEmitLd(4, 0, GOFF(romcl));
+		uint8_t* done = gsuEmitBranchZ(0);
+		gsuEmitClockOut();
 		jitSfrOut();
-		jCallI((const void*) jitRomWait, 0);
+		gsuEmitCallI((const void*) jitRomWait, 0);
 		jitSfrIn();
-		jClockIn();
-		jPatchHere(done);
+		gsuEmitClockIn();
+		gsuEmitPatchHere(done);
 		if (op == 0xdf && s->alt2) {
 			jitReadR(0, sr, s->pc);
-			jAluI(J_AND, 0, 0, 0x7f);
-			jSt(1, GOFF(rombr), 0);
+			gsuEmitAluI(J_AND, 0, 0, 0x7f);
+			gsuEmitSt(1, GOFF(rombr), 0);
 			jitRegsReset(s);
 			s->last = op;
 			s->pc = (u16) (s->pc + 1);
 			return true;
 		}
-		jLd(1, 1, GOFF(romdr));
-		jSt(4, GOFF(result), 1);
+		gsuEmitLd(1, 1, GOFF(romdr));
+		gsuEmitSt(4, GOFF(result), 1);
 		if (op == 0xdf) {
-			jCallR((const void*) jitColor, 1);
+			gsuEmitCallR((const void*) jitColor, 1);
 		} else {
 			if (s->alt1 && !s->alt2) {
 				jitReadR(0, sr, s->pc);
-				jAluI(J_AND, 0, 0, 0xff);
-				jShift(J_LSL, 1, 1, 8);
-				jAlu(J_OR, 1, 1, 0);
+				gsuEmitAluI(J_AND, 0, 0, 0xff);
+				gsuEmitShift(J_LSL, 1, 1, 8);
+				gsuEmitAlu(J_OR, 1, 1, 0);
 			} else if (s->alt2 && !s->alt1) {
 				jitReadR(0, sr, s->pc);
-				jAluI(J_AND, 0, 0, 0xff00);
-				jAlu(J_OR, 1, 1, 0);
+				gsuEmitAluI(J_AND, 0, 0, 0xff00);
+				gsuEmitAlu(J_OR, 1, 1, 0);
 			} else if (s->alt1 && s->alt2) {
-				jExt(J_SXTB, 1, 1);
-				jExt(J_UXTH, 1, 1);
+				gsuEmitExt(J_SXTB, 1, 1);
+				gsuEmitExt(J_UXTH, 1, 1);
 			}
 			jitDR(dr, 1, &r14);
 		}
@@ -1301,25 +807,25 @@ static bool jitInstruction(struct JitState* s) {
 		} else if (op == 0x03) {
 			// lsr
 			jitReadR(0, sr, s->pc);
-			jAluI(J_AND, 2, 0, 1);
-			jShift(J_LSL, 2, 2, SFR_CY);
-			jShift(J_LSR, 1, 0, 1);
+			gsuEmitAluI(J_AND, 2, 0, 1);
+			gsuEmitShift(J_LSL, 2, 2, SFR_CY);
+			gsuEmitShift(J_LSR, 1, 0, 1);
 			jitDR(dr, 1, &r14);
 			if (jitFlagsLive(1u << SFR_CY | 1u << SFR_S | 1u << SFR_Z)) {
 				jitSZ(3, 1, 4);
-				jAlu(J_OR, 2, 2, 3);
+				gsuEmitAlu(J_OR, 2, 2, 3);
 				jitSetFlags(1u << SFR_CY | 1u << SFR_S | 1u << SFR_Z, 2);
 			}
 			jitRegsReset(s);
 		} else if (op == 0x04) {
 			// rol
 			jitReadR(0, sr, s->pc);
-			jMov(1, J_SFRV);
-			jShift(J_LSR, 1, 1, SFR_CY);
-			jAluI(J_AND, 1, 1, 1);
-			jShift(J_LSL, 2, 0, 1);
-			jAlu(J_OR, 2, 2, 1);
-			jExt(J_UXTH, 2, 2);
+			gsuEmitMov(1, J_SFRV);
+			gsuEmitShift(J_LSR, 1, 1, SFR_CY);
+			gsuEmitAluI(J_AND, 1, 1, 1);
+			gsuEmitShift(J_LSL, 2, 0, 1);
+			gsuEmitAlu(J_OR, 2, 2, 1);
+			gsuEmitExt(J_UXTH, 2, 2);
 			jitDR(dr, 2, &r14);
 			if (jitFlagsLive(1u << SFR_CY | 1u << SFR_S | 1u << SFR_Z)) {
 				jitSZ(3, 2, 4);
@@ -1330,37 +836,37 @@ static bool jitInstruction(struct JitState* s) {
 		} else {
 			// Branches: the displacement, then R15 + it if taken. The prefix stays.
 			u8 disp = jitPipe(s);
-			jStI(4, GOFF(result), disp);
+			gsuEmitStI(4, GOFF(result), disp);
 			u32 after = s->pc;
 			jitFlush();
-			jMov(0, J_SFRV);
+			gsuEmitMov(0, J_SFRV);
 			int take = 1;
 			switch (op) {
-			case 0x05: jMovI(1, 1); break;
+			case 0x05: gsuEmitMovI(1, 1); break;
 			case 0x06: case 0x07:
-				jShift(J_LSR, 1, 0, SFR_S);
-				jShift(J_LSR, 2, 0, SFR_OV);
-				jAlu(J_XOR, 1, 1, 2);
-				jAluI(J_AND, 1, 1, 1);
+				gsuEmitShift(J_LSR, 1, 0, SFR_S);
+				gsuEmitShift(J_LSR, 2, 0, SFR_OV);
+				gsuEmitAlu(J_XOR, 1, 1, 2);
+				gsuEmitAluI(J_AND, 1, 1, 1);
 				if (op == 0x06) {
-					jAluI(J_XOR, 1, 1, 1);
+					gsuEmitAluI(J_XOR, 1, 1, 1);
 				}
 				break;
 			default: {
 				static const u8 bit[16] = { [0x8] = SFR_Z, [0x9] = SFR_Z, [0xa] = SFR_S, [0xb] = SFR_S, [0xc] = SFR_CY, [0xd] = SFR_CY, [0xe] = SFR_OV, [0xf] = SFR_OV };
-				jShift(J_LSR, 1, 0, bit[op]);
-				jAluI(J_AND, 1, 1, 1);
+				gsuEmitShift(J_LSR, 1, 0, bit[op]);
+				gsuEmitAluI(J_AND, 1, 1, 1);
 				if (!(op & 1)) {
-					jAluI(J_XOR, 1, 1, 1);
+					gsuEmitAluI(J_XOR, 1, 1, 1);
 				}
 			}
 			}
-			uint8_t* taken = jBranchNZ(take);
+			uint8_t* taken = gsuEmitBranchNZ(take);
 			struct JitState out = *s;
 			out.last = op;
 			out.pc = (u16) (after + 1);
 			jitExitTo(&out);
-			jPatchHere(taken);
+			gsuEmitPatchHere(taken);
 			out.pc = (u16) (after + (s8) disp);
 			jitGoTo(&out, op);
 			return false;
@@ -1384,24 +890,24 @@ static bool jitInstruction(struct JitState* s) {
 		if (op == 0x3c) {
 			// loop
 			jitFlush();
-			jLd(2, 0, GOFF(r[12]));
-			jAluI(J_SUB, 0, 0, 1);
-			jExt(J_UXTH, 0, 0);
+			gsuEmitLd(2, 0, GOFF(r[12]));
+			gsuEmitAluI(J_SUB, 0, 0, 1);
+			gsuEmitExt(J_UXTH, 0, 0);
 			jitWriteR(12, 0);
 			jitSZ(1, 0, 2);
 			jitSetFlags(1u << SFR_S | 1u << SFR_Z, 1);
 			jitRegsReset(s);
-			uint8_t* again = jBranchNZ(0);
+			uint8_t* again = gsuEmitBranchNZ(0);
 			struct JitState out = *s;
 			out.last = op;
 			out.pc = (u16) (s->pc + 1);
 			jitExitTo(&out);
-			jPatchHere(again);
-			jLd(2, 0, GOFF(r[13]));
+			gsuEmitPatchHere(again);
+			gsuEmitLd(2, 0, GOFF(r[13]));
 			if (out.pipe == jf.startPipe) {
 				// Back to this block's start when R13 is it, the opcode left as the loop would.
-				jStI(1, GOFF(opcode), op);
-				jPatchTo(jBranchEqI(0, jf.start), jf.startCode);
+				gsuEmitStI(1, GOFF(opcode), op);
+				gsuEmitPatchTo(gsuEmitBranchEqI(0, jf.start), jf.startCode);
 			}
 			jitExitR15(&out, 13);
 			return false;
@@ -1414,13 +920,13 @@ static bool jitInstruction(struct JitState* s) {
 	case 0x4:
 		jitReadR(0, sr, s->pc);
 		if (op == 0x4d) {
-			jShift(J_LSR, 1, 0, 8);
-			jShift(J_LSL, 2, 0, 8);
-			jAlu(J_OR, 1, 1, 2);
+			gsuEmitShift(J_LSR, 1, 0, 8);
+			gsuEmitShift(J_LSL, 2, 0, 8);
+			gsuEmitAlu(J_OR, 1, 1, 2);
 		} else {
-			jAluI(J_XOR, 1, 0, 0xffff);
+			gsuEmitAluI(J_XOR, 1, 0, 0xffff);
 		}
-		jExt(J_UXTH, 1, 1);
+		gsuEmitExt(J_UXTH, 1, 1);
 		jitDR(dr, 1, &r14);
 		if (jitFlagsLive(1u << SFR_S | 1u << SFR_Z)) {
 			jitSZ(2, 1, 3);
@@ -1441,52 +947,52 @@ static bool jitInstruction(struct JitState* s) {
 		}
 		jitReadR(0, sr, s->pc);
 		if (imm) {
-			jMovI(1, n);
+			gsuEmitMovI(1, n);
 		} else {
 			jitReadR(1, n, s->pc);
 		}
 		// r = SR +- n (+- carry), as 32 bits.
-		jAlu(add ? J_ADD : J_SUB, 2, 0, 1);
+		gsuEmitAlu(add ? J_ADD : J_SUB, 2, 0, 1);
 		if (carry) {
-			jMov(3, J_SFRV);
-			jShift(J_LSR, 3, 3, SFR_CY);
-			jAluI(J_AND, 3, 3, 1);
+			gsuEmitMov(3, J_SFRV);
+			gsuEmitShift(J_LSR, 3, 3, SFR_CY);
+			gsuEmitAluI(J_AND, 3, 3, 1);
 			if (add) {
-				jAlu(J_ADD, 2, 2, 3);
+				gsuEmitAlu(J_ADD, 2, 2, 3);
 			} else {
-				jAluI(J_XOR, 3, 3, 1);
-				jAlu(J_SUB, 2, 2, 3);
+				gsuEmitAluI(J_XOR, 3, 3, 1);
+				gsuEmitAlu(J_SUB, 2, 2, 3);
 			}
 		}
 		bool flags = jitFlagsLive(1u << SFR_OV | 1u << SFR_S | 1u << SFR_CY | 1u << SFR_Z);
 		if (flags) {
 			// OV: add ~(SR ^ n) & (n ^ r), sub (SR ^ n) & (SR ^ r); bit 15.
-			jAlu(J_XOR, 3, 0, 1);
+			gsuEmitAlu(J_XOR, 3, 0, 1);
 			if (add) {
-				jAluI(J_XOR, 3, 3, 0xffffffff);
-				jAlu(J_XOR, 4, 1, 2);
+				gsuEmitAluI(J_XOR, 3, 3, 0xffffffff);
+				gsuEmitAlu(J_XOR, 4, 1, 2);
 			} else {
-				jAlu(J_XOR, 4, 0, 2);
+				gsuEmitAlu(J_XOR, 4, 0, 2);
 			}
-			jAlu(J_AND, 3, 3, 4);
-			jShift(J_LSR, 3, 3, 15);
-			jAluI(J_AND, 3, 3, 1);
-			jShift(J_LSL, 3, 3, SFR_OV);
+			gsuEmitAlu(J_AND, 3, 3, 4);
+			gsuEmitShift(J_LSR, 3, 3, 15);
+			gsuEmitAluI(J_AND, 3, 3, 1);
+			gsuEmitShift(J_LSL, 3, 3, SFR_OV);
 			// CY: add r >= 0x10000, sub r >= 0 (signed).
 			if (add) {
-				jShift(J_LSR, 4, 2, 16);
-				jSetNe0(4, 4);
+				gsuEmitShift(J_LSR, 4, 2, 16);
+				gsuEmitSetNe0(4, 4);
 			} else {
-				jShift(J_LSR, 4, 2, 31);
-				jAluI(J_XOR, 4, 4, 1);
+				gsuEmitShift(J_LSR, 4, 2, 31);
+				gsuEmitAluI(J_XOR, 4, 4, 1);
 			}
-			jShift(J_LSL, 4, 4, SFR_CY);
-			jAlu(J_OR, 3, 3, 4);
+			gsuEmitShift(J_LSL, 4, 4, SFR_CY);
+			gsuEmitAlu(J_OR, 3, 3, 4);
 		}
-		jExt(J_UXTH, 2, 2);
+		gsuEmitExt(J_UXTH, 2, 2);
 		if (flags) {
 			jitSZ(4, 2, 1);
-			jAlu(J_OR, 3, 3, 4);
+			gsuEmitAlu(J_OR, 3, 3, 4);
 		}
 		if (write) {
 			jitDR(dr, 2, &r14);
@@ -1502,14 +1008,14 @@ static bool jitInstruction(struct JitState* s) {
 		jitReadR(0, sr, s->pc);
 		if (op == 0x70) {
 			// merge
-			jLd(2, 0, GOFF(r[7]));
-			jAluI(J_AND, 0, 0, 0xff00);
-			jLd(2, 1, GOFF(r[8]));
-			jShift(J_LSR, 1, 1, 8);
-			jAlu(J_OR, 1, 0, 1);
+			gsuEmitLd(2, 0, GOFF(r[7]));
+			gsuEmitAluI(J_AND, 0, 0, 0xff00);
+			gsuEmitLd(2, 1, GOFF(r[8]));
+			gsuEmitShift(J_LSR, 1, 1, 8);
+			gsuEmitAlu(J_OR, 1, 0, 1);
 			jitDR(dr, 1, &r14);
 			if (jitFlagsLive(1u << SFR_OV | 1u << SFR_S | 1u << SFR_CY | 1u << SFR_Z)) {
-				jMovI(2, 0);
+				gsuEmitMovI(2, 0);
 				jitFlagIf(2, 1, 0xc0c0, SFR_OV, 3);
 				jitFlagIf(2, 1, 0x8080, SFR_S, 3);
 				jitFlagIf(2, 1, 0xe0e0, SFR_CY, 3);
@@ -1518,31 +1024,31 @@ static bool jitInstruction(struct JitState* s) {
 			}
 		} else if (op == 0xc0) {
 			// hib
-			jShift(J_LSR, 1, 0, 8);
+			gsuEmitShift(J_LSR, 1, 0, 8);
 			jitDR(dr, 1, &r14);
 			if (jitFlagsLive(1u << SFR_S | 1u << SFR_Z)) {
-				jMovI(2, 0);
+				gsuEmitMovI(2, 0);
 				jitFlagIf(2, 1, 0x80, SFR_S, 3);
-				jSetEq0(3, 1);
-				jShift(J_LSL, 3, 3, SFR_Z);
-				jAlu(J_OR, 2, 2, 3);
+				gsuEmitSetEq0(3, 1);
+				gsuEmitShift(J_LSL, 3, 3, SFR_Z);
+				gsuEmitAlu(J_OR, 2, 2, 3);
 				jitSetFlags(1u << SFR_S | 1u << SFR_Z, 2);
 			}
 		} else {
 			if (s->alt2) {
-				jMovI(1, n);
+				gsuEmitMovI(1, n);
 			} else {
 				jitReadR(1, n, s->pc);
 			}
 			if (op < 0x80) {
 				if (s->alt1) {
-					jAluI(J_XOR, 1, 1, 0xffffffff);
+					gsuEmitAluI(J_XOR, 1, 1, 0xffffffff);
 				}
-				jAlu(J_AND, 2, 0, 1);
+				gsuEmitAlu(J_AND, 2, 0, 1);
 			} else {
-				jAlu(s->alt1 ? J_XOR : J_OR, 2, 0, 1);
+				gsuEmitAlu(s->alt1 ? J_XOR : J_OR, 2, 0, 1);
 			}
-			jExt(J_UXTH, 2, 2);
+			gsuEmitExt(J_UXTH, 2, 2);
 			jitDR(dr, 2, &r14);
 			if (jitFlagsLive(1u << SFR_S | 1u << SFR_Z)) {
 				jitSZ(3, 2, 4);
@@ -1555,14 +1061,14 @@ static bool jitInstruction(struct JitState* s) {
 		// mult / umult
 		jitReadR(0, sr, s->pc);
 		if (s->alt2) {
-			jMovI(1, n);
+			gsuEmitMovI(1, n);
 		} else {
 			jitReadR(1, n, s->pc);
 		}
-		jExt(s->alt1 ? J_UXTB : J_SXTB, 0, 0);
-		jExt(s->alt1 ? J_UXTB : J_SXTB, 1, 1);
-		jMul(2, 0, 1);
-		jExt(J_UXTH, 2, 2);
+		gsuEmitExt(s->alt1 ? J_UXTB : J_SXTB, 0, 0);
+		gsuEmitExt(s->alt1 ? J_UXTB : J_SXTB, 1, 1);
+		gsuEmitMul(2, 0, 1);
+		gsuEmitExt(J_UXTH, 2, 2);
 		jitDR(dr, 2, &r14);
 		if (jitFlagsLive(1u << SFR_S | 1u << SFR_Z)) {
 			jitSZ(3, 2, 4);
@@ -1576,7 +1082,7 @@ static bool jitInstruction(struct JitState* s) {
 	case 0x9:
 		if (op >= 0x91 && op <= 0x94) {
 			// link
-			jMovI(0, (s->pc + n) & 0xffff);
+			gsuEmitMovI(0, (s->pc + n) & 0xffff);
 			jitWriteR(11, 0);
 			jitRegsReset(s);
 			break;
@@ -1592,38 +1098,38 @@ static bool jitInstruction(struct JitState* s) {
 		}
 		jitReadR(0, sr, s->pc);
 		if (op == 0x95) {
-			jExt(J_SXTB, 1, 0);
+			gsuEmitExt(J_SXTB, 1, 0);
 		} else if (op == 0x96) {
 			// asr / div2
-			jExt(J_SXTH, 1, 0);
-			jShift(J_ASR, 1, 1, 1);
+			gsuEmitExt(J_SXTH, 1, 0);
+			gsuEmitShift(J_ASR, 1, 1, 1);
 			if (s->alt1) {
-				jAluI(J_ADD, 2, 0, 1);
-				jShift(J_LSR, 2, 2, 16);
-				jAlu(J_ADD, 1, 1, 2);
+				gsuEmitAluI(J_ADD, 2, 0, 1);
+				gsuEmitShift(J_LSR, 2, 2, 16);
+				gsuEmitAlu(J_ADD, 1, 1, 2);
 			}
 		} else if (op == 0x97) {
 			// ror
-			jMov(1, J_SFRV);
-			jShift(J_LSR, 1, 1, SFR_CY);
-			jAluI(J_AND, 1, 1, 1);
-			jShift(J_LSL, 1, 1, 15);
-			jShift(J_LSR, 2, 0, 1);
-			jAlu(J_OR, 1, 1, 2);
+			gsuEmitMov(1, J_SFRV);
+			gsuEmitShift(J_LSR, 1, 1, SFR_CY);
+			gsuEmitAluI(J_AND, 1, 1, 1);
+			gsuEmitShift(J_LSL, 1, 1, 15);
+			gsuEmitShift(J_LSR, 2, 0, 1);
+			gsuEmitAlu(J_OR, 1, 1, 2);
 		} else if (op == 0x9e) {
-			jAluI(J_AND, 1, 0, 0xff);
+			gsuEmitAluI(J_AND, 1, 0, 0xff);
 		} else {
 			// fmult / lmult: (s16) SR * (s16) R6
-			jExt(J_SXTH, 1, 0);
-			jLd(2, 2, GOFF(r[6]));
-			jExt(J_SXTH, 2, 2);
-			jMul(3, 1, 2);
+			gsuEmitExt(J_SXTH, 1, 0);
+			gsuEmitLd(2, 2, GOFF(r[6]));
+			gsuEmitExt(J_SXTH, 2, 2);
+			gsuEmitMul(3, 1, 2);
 			if (s->alt1) {
-				jExt(J_UXTH, 1, 3);
+				gsuEmitExt(J_UXTH, 1, 3);
 				jitWriteR(4, 1);
 			}
-			jShift(J_LSR, 1, 3, 16);
-			jExt(J_UXTH, 1, 1);
+			gsuEmitShift(J_LSR, 1, 3, 16);
+			gsuEmitExt(J_UXTH, 1, 1);
 			jitDR(dr, 1, &r14);
 			if (jitFlagsLive(1u << SFR_S | 1u << SFR_CY | 1u << SFR_Z)) {
 				jitSZ(2, 1, 4);
@@ -1634,15 +1140,15 @@ static bool jitInstruction(struct JitState* s) {
 			jitStep((gsu.cfgr.ms0 ? 3 : 7) * (jf.clsr ? 1 : 2));
 			break;
 		}
-		jExt(J_UXTH, 1, 1);
+		gsuEmitExt(J_UXTH, 1, 1);
 		jitDR(dr, 1, &r14);
 		if (op == 0x9e) {
 			if (jitFlagsLive(1u << SFR_S | 1u << SFR_Z)) {
-				jMovI(2, 0);
+				gsuEmitMovI(2, 0);
 				jitFlagIf(2, 1, 0x80, SFR_S, 3);
-				jSetEq0(3, 1);
-				jShift(J_LSL, 3, 3, SFR_Z);
-				jAlu(J_OR, 2, 2, 3);
+				gsuEmitSetEq0(3, 1);
+				gsuEmitShift(J_LSL, 3, 3, SFR_Z);
+				gsuEmitAlu(J_OR, 2, 2, 3);
 				jitSetFlags(1u << SFR_S | 1u << SFR_Z, 2);
 			}
 		} else if (op == 0x96 || op == 0x97) {
@@ -1659,7 +1165,7 @@ static bool jitInstruction(struct JitState* s) {
 		break;
 	case 0xa: {
 		u8 v = jitPipe(s);
-		jStI(4, GOFF(result), v);
+		gsuEmitStI(4, GOFF(result), v);
 		if (s->alt1 || s->alt2) {
 			// lms / sms
 			jitRam(s->alt1, n, v << 1);
@@ -1668,7 +1174,7 @@ static bool jitInstruction(struct JitState* s) {
 			break;
 		}
 		// ibt
-		jMovI(0, (u16) (s8) v);
+		gsuEmitMovI(0, (u16) (s8) v);
 		jitWriteR(n, 0);
 		r14 |= n == 14;
 		jitRegsReset(s);
@@ -1682,10 +1188,10 @@ static bool jitInstruction(struct JitState* s) {
 			jitReadR(0, n, s->pc);
 			jitDR(dr, 0, &r14);
 			if (jitFlagsLive(1u << SFR_OV | 1u << SFR_S | 1u << SFR_Z)) {
-				jMovI(2, 0);
+				gsuEmitMovI(2, 0);
 				jitFlagIf(2, 0, 0x80, SFR_OV, 3);
 				jitSZ(3, 0, 4);
-				jAlu(J_OR, 2, 2, 3);
+				gsuEmitAlu(J_OR, 2, 2, 3);
 				jitSetFlags(1u << SFR_OV | 1u << SFR_S | 1u << SFR_Z, 2);
 			}
 			jitRegsReset(s);
@@ -1693,9 +1199,9 @@ static bool jitInstruction(struct JitState* s) {
 		break;
 	case 0xd:
 	case 0xe:
-		jLd(2, 0, GOFF(r[n]));
-		jAluI(op < 0xe0 ? J_ADD : J_SUB, 0, 0, 1);
-		jExt(J_UXTH, 0, 0);
+		gsuEmitLd(2, 0, GOFF(r[n]));
+		gsuEmitAluI(op < 0xe0 ? J_ADD : J_SUB, 0, 0, 1);
+		gsuEmitExt(J_UXTH, 0, 0);
 		jitWriteR(n, 0);
 		r14 |= n == 14;
 		if (jitFlagsLive(1u << SFR_S | 1u << SFR_Z)) {
@@ -1707,7 +1213,7 @@ static bool jitInstruction(struct JitState* s) {
 	case 0xf: {
 		u8 lo = jitPipe(s);
 		u8 hi = jitPipe(s);
-		jStI(4, GOFF(result), hi);
+		gsuEmitStI(4, GOFF(result), hi);
 		if (s->alt1 || s->alt2) {
 			// lm / sm
 			jitRam(s->alt1, n, hi << 8 | lo);
@@ -1716,7 +1222,7 @@ static bool jitInstruction(struct JitState* s) {
 			break;
 		}
 		// iwt
-		jStI(1, GOFF(lo), lo);
+		gsuEmitStI(1, GOFF(lo), lo);
 		if (n == 15) {
 			jitFlush();
 			jitRegsReset(s);
@@ -1726,7 +1232,7 @@ static bool jitInstruction(struct JitState* s) {
 			jitGoTo(&out, op);
 			return false;
 		}
-		jMovI(0, hi << 8 | lo);
+		gsuEmitMovI(0, hi << 8 | lo);
 		jitWriteR(n, 0);
 		r14 |= n == 14;
 		jitRegsReset(s);
@@ -1749,10 +1255,10 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 			gsuJitEnabled = false;
 			return NULL;
 		}
-		jitE = (struct Emitter) { jitCode, jitCode, jitCode + JIT_CODE_SIZE };
-		jTrampolines();
-		jFlush(jitCode, jitE.p);
-		jitStart = jitCode + (((jitE.p - jitCode) + 15) & ~15);
+		gsuJitE = (struct Emitter) { jitCode, jitCode, jitCode + JIT_CODE_SIZE };
+		gsuEmitTrampolines();
+		gsuEmitFlush(jitCode, gsuJitE.p);
+		jitStart = jitCode + (((gsuJitE.p - jitCode) + 15) & ~15);
 		jitFree = jitStart;
 	}
 	// Room for a block, or a fresh start.
@@ -1763,7 +1269,7 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 		jitExitCount = 0;
 		jitGen++;
 	}
-	jitE = (struct Emitter) { jitFree, jitFree, jitCode + JIT_CODE_SIZE };
+	gsuJitE = (struct Emitter) { jitFree, jitFree, jitCode + JIT_CODE_SIZE };
 	jf.clsr = gsu.clsr;
 	jf.exitCount = 0;
 	jf.pending = 0;
@@ -1777,7 +1283,7 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 	if (!jitByte(pc, &x) || !jitSupported(&s)) {
 		return &jitNone;
 	}
-	const uint8_t* start = jitE.p;
+	const uint8_t* start = gsuJitE.p;
 	jf.startCode = start;
 	const struct JitState first = s;
 	const u32 slots = jitSlotCount, exits = jitExitCount;
@@ -1791,7 +1297,7 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 				jf.live[i] = (u16) live;
 				live = (live & ~jf.sets[i]) | jf.reads[i];
 			}
-			jitE.p = (uint8_t*) start;
+			gsuJitE.p = (uint8_t*) start;
 			jitSlotCount = slots;
 			jitExitCount = exits;
 			jf.exitCount = 0;
@@ -1803,11 +1309,11 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 		jf.index = 0;
 		// plot, loop and plot again, from the cache with no prefix: the loop to here runs in C.
 		if (!jf.rom && pipe == 0x4c && jitByte(pc, &x) && x == 0x3c && jitByte(pc + 1, &x) && x == 0x4c) {
-			jClockOut();
+			gsuEmitClockOut();
 			jitSfrOut();
-			jCallI((const void*) jitPlotLoop, pc);
+			gsuEmitCallI((const void*) jitPlotLoop, pc);
 			jitSfrIn();
-			jClockIn();
+			gsuEmitClockIn();
 		}
 		for (u32 count = 0;; count++) {
 			if (count == JIT_BLOCK_MAX || !jitByte(s.pc, &x) || !jitSupported(&s)) {
@@ -1816,7 +1322,7 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 				break;
 			}
 			if (!count) {
-				jitExitLater(jDeadline(), &s);
+				jitExitLater(gsuEmitDeadline(), &s);
 			}
 			if (jf.scan) {
 				jf.sets[count] = jf.reads[count] = 0;
@@ -1828,16 +1334,16 @@ static const void* jitCompile(u32 pc, u8 pipe) {
 			}
 		}
 		for (u32 i = 0; i < jf.exitCount; ++i) {
-			jPatchTo(jf.exits[i].site, jitE.p);
+			gsuEmitPatchTo(jf.exits[i].site, gsuJitE.p);
 			jitExitStub(&jf.exits[i].s);
 		}
-		if (jitE.p > jitE.end) {
-			jitFree = jitE.end;
+		if (gsuJitE.p > gsuJitE.end) {
+			jitFree = gsuJitE.end;
 			return NULL;
 		}
 	}
-	jFlush((uint8_t*) start, jitE.p);
-	jitFree = jitE.p;
+	gsuEmitFlush((uint8_t*) start, gsuJitE.p);
+	jitFree = gsuJitE.p;
 	while ((uintptr_t) jitFree & 15) {
 		jitFree++;
 	}
@@ -1878,13 +1384,13 @@ static u8 jitLines(u32 offset) {
 
 // An instruction the interpreter runs outside the cache: no block comes next for an exit to chain to.
 static inline void gsuJitPass(void) {
-	jitLastSlot = NULL;
+	gsuJitLastSlot = NULL;
 }
 
 // Runs a block for R15 and the pipeline, if there is one or can be; false if not.
 static bool gsuJitRun(u32 pc, u8 pipe, u64 until) {
-	struct JitSlot* last = jitLastSlot;
-	jitLastSlot = NULL;
+	struct JitSlot* last = gsuJitLastSlot;
+	gsuJitLastSlot = NULL;
 	u32 offset = (u16) (pc - gsu.cbr);
 	bool rom = offset >= 512;
 	if (rom ? gsu.pbr > 0x5f : !gsu.cacheValid[offset >> 4]) {
@@ -1935,12 +1441,12 @@ static bool gsuJitRun(u32 pc, u8 pipe, u64 until) {
 	if (last && (last->pc == pc || last->dynamic) && last->pipe == pipe && e->gen == jitGen) {
 		last->pc = pc;
 		last->target = e->code;
-		last->epoch = jitChainEpoch;
+		last->epoch = gsuJitChainEpoch;
 		if (!rom) {
 			jitLinkLines(last, offset);
 		}
 	}
-	jitEnter(e->code, until);
+	gsuJitEnter(e->code, until);
 	return true;
 }
 
