@@ -98,8 +98,10 @@ endif()
 
 add_executable(snesrun tests/snesrun.c)
 target_link_libraries(snesrun arq_snes)
-# snesrun's FASTGPU draws Fast mode's lines on the GPU, so its hashes are of the GPU's picture.
-if(ARQ_SNES_GPU)
+# snesrun's FASTGPU draws Fast mode's lines on the GPU, so its hashes are of the GPU's picture. Off, snesrun
+# builds without gfx and its shader compiler.
+option(SNESRUN_GPU "snesrun with FASTGPU (needs ARQ_SNES_GPU)" OFF)
+if(ARQ_SNES_GPU AND SNESRUN_GPU)
 	target_compile_definitions(snesrun PRIVATE SNESRUN_GPU)
 	set_target_properties(snesrun PROPERTIES LINKER_LANGUAGE CXX)
 	target_link_libraries(snesrun arq_snes-gpu)
