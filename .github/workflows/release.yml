@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   app:
-    uses: MagnominusGit/Arqulators/.github/workflows/app.yml@main
+    uses: Arqulation/Arqulators/.github/workflows/app.yml@main
     with:
       release: ${{ github.event.release.tag_name }}
     secrets:
