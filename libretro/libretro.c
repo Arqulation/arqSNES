@@ -1108,9 +1108,9 @@ static void drawCrosshairs(void) {
 
 // A layer's switch under Layer Selection, and a voice's or sound source's under Channel Selection
 #define LAYER_OPTION(key, name, info) \
-	{ "arq_snes_layer_" key, name, NULL, info, NULL, "video", { { "Shown", NULL }, { "Hidden", NULL }, { NULL, NULL } }, "Shown" }
+	{ "arq_snes_layer_" key, name, NULL, info, NULL, "advanced", { { "Shown", NULL }, { "Hidden", NULL }, { NULL, NULL } }, "Shown" }
 #define CHANNEL_OPTION(key, name) \
-	{ "arq_snes_channel_" key, name, NULL, NULL, NULL, "audio", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" }
+	{ "arq_snes_channel_" key, name, NULL, NULL, NULL, "advanced", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" }
 
 // What's plugged into a port, for frontends without a controller menu of their own
 #define PORT_OPTION(n, a, b, c, d, e, f, g, h, i) \
@@ -1124,33 +1124,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Exact: clock for clock, as ares. Balanced: same results, faster. Fast: its own renderer, fastest; "
 		"differences too small to see. States load in any mode.",
 		NULL, "system", { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
-#ifdef ARQ_SNES_HW
-	{ "arq_snes_renderer", "Renderer", NULL,
-		"Software: the CPU draws every line. OpenGL and Vulkan: Fast mode's lines are drawn on the GPU, with the "
-		"same picture, the CPU spared that work; the picture goes to the frontend with no copy (HD mode 7, "
-		"widescreen, the NTSC and PAL filter and crosshairs are still drawn by the CPU). Applies when a game next starts.",
-		NULL, "system", { { "Software", NULL }, { "OpenGL", NULL }, { "Vulkan", NULL }, { NULL, NULL } }, "Software" },
-#endif
-	{ "arq_snes_threads", "Fast Mode Threads", NULL,
-		"Fast mode's sound and picture on threads of their own. Picture Only keeps sound on the main thread; "
-		"Off keeps both there, for busy devices.",
-		NULL, "system", { { "All", NULL }, { "Picture Only", NULL }, { "Off", NULL }, { NULL, NULL } }, "All" },
-	{ "arq_snes_frame_skip", "Frame Skip", NULL,
-		"Skips drawing frames to keep up: Auto when sound runs short, or this many after each frame shown. "
-		"Fast mode only; not in netplay.",
-		NULL, "system", { { "Off", NULL }, { "Auto", NULL }, { "1", NULL }, { "2", NULL }, { "3", NULL }, { NULL, NULL } }, "Off" },
-#if defined(__x86_64__) || defined(__aarch64__)
-	{ "arq_snes_sa1_recompiler", "SA-1 Recompiler", NULL,
-		"Fast mode runs the SA-1's busiest code as host code: same results, usually faster. Off runs it the "
-		"plain way.",
-		NULL, "system", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
-#endif
 	{ "arq_snes_region", "Region", NULL,
 		"NTSC (60 fps) or PAL (50 fps). Auto follows the game's header. Changing it restarts the game.",
 		NULL, "system", { { "Auto", NULL }, { "NTSC", NULL }, { "PAL", NULL }, { NULL, NULL } }, "Auto" },
-	{ "arq_snes_power_on_ram", "Power-On RAM", NULL,
-		"Work RAM at power-on: all zero (some unlicensed games and prototypes need it), or ares's stripes.",
-		NULL, "system", { { "Cleared", NULL }, { "Patterned", NULL }, { NULL, NULL } }, "Cleared" },
 	{ "arq_snes_cpu_clock", "CPU Clock", NULL,
 		"Above 100%: less slowdown. Above 200%: some games don't start.",
 		NULL, "system", CLOCK_VALUES, "100%" },
@@ -1160,6 +1136,55 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_snes_sa1_clock", "SA-1 Clock", NULL,
 		"Above 100%: less slowdown in SA-1 games.",
 		NULL, "system", CLOCK_VALUES, "100%" },
+	{ "arq_snes_power_on_ram", "Power-On RAM", NULL,
+		"Work RAM at power-on: all zero (some unlicensed games and prototypes need it), or ares's stripes.",
+		NULL, "system", { { "Cleared", NULL }, { "Patterned", NULL }, { NULL, NULL } }, "Cleared" },
+	{ "arq_snes_threads", "Fast Mode Threads", NULL,
+		"Fast mode's sound and picture on threads of their own. Picture Only keeps sound on the main thread; "
+		"Off keeps both there, for busy devices.",
+		NULL, "system_performance", { { "All", NULL }, { "Picture Only", NULL }, { "Off", NULL }, { NULL, NULL } }, "All" },
+	{ "arq_snes_frame_skip", "Frame Skip", NULL,
+		"Skips drawing frames to keep up: Auto when sound runs short, or this many after each frame shown. "
+		"Fast mode only; not in netplay.",
+		NULL, "system_performance", { { "Off", NULL }, { "Auto", NULL }, { "1", NULL }, { "2", NULL }, { "3", NULL }, { NULL, NULL } }, "Off" },
+#if defined(__x86_64__) || defined(__aarch64__)
+	{ "arq_snes_sa1_recompiler", "SA-1 Recompiler", NULL,
+		"Fast mode runs the SA-1's busiest code as host code: same results, usually faster. Off runs it the "
+		"plain way.",
+		NULL, "system_performance", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+#endif
+#ifdef ARQ_SNES_HW
+	{ "arq_snes_renderer", "Renderer", NULL,
+		"Software: the CPU draws every line. OpenGL and Vulkan: Fast mode's lines are drawn on the GPU, with the "
+		"same picture, the CPU spared that work; the picture goes to the frontend with no copy (HD mode 7, "
+		"widescreen, the NTSC and PAL filter and crosshairs are still drawn by the CPU). Applies when a game next starts.",
+		NULL, "video", { { "Software", NULL }, { "OpenGL", NULL }, { "Vulkan", NULL }, { NULL, NULL } }, "Software" },
+#endif
+	{ "arq_snes_hd_mode7", "HD Mode 7", NULL,
+		"Draws Mode 7's rotated, scaled layer 2x to 8x finer. Each step costs much more time. 5x to 8x need "
+		"Enable HD Scales. Fast and Balanced modes.",
+		NULL, "video", { { "Off", NULL }, { "2x", NULL }, { "3x", NULL }, { "4x", NULL }, { "5x", NULL }, { "6x", NULL }, { "7x", NULL },
+		  { "8x", NULL }, { NULL, NULL } }, "Off" },
+	{ "arq_snes_hd_scales", "Enable HD Scales", NULL,
+		"Room for HD Mode 7 at 5x to 8x, about four times 4x's memory. Applies when a game next starts.",
+		NULL, "video", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
+	{ "arq_snes_hd_mode7_perspective", "HD Mode 7 Perspective Correction", NULL,
+		"Smooths the slopes and horizon of tilted Mode 7 planes, as in racing games. Turn off if a game looks "
+		"wrong.",
+		NULL, "video", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_snes_widescreen", "Widescreen", NULL,
+		"Adds columns each side to fill a wider screen. Past the console's 256, layers show leftover video "
+		"memory: right on Mode 7 planes, often wrong elsewhere unless the game is patched. Fast and Balanced "
+		"modes; not with the Super Game Boy or interlaced pictures.",
+		NULL, "video", { { "Off", NULL }, { "16:10", NULL }, { "16:9", NULL }, { "2:1", NULL }, { "21:9", NULL }, { NULL, NULL } }, "Off" },
+	{ "arq_snes_widescreen_layers", "Widescreen Layers", NULL,
+		"Mode 7 only keeps other lines and status bars at console width, black at the sides. All widens every "
+		"line, for widescreen-patched games.",
+		NULL, "video", { { "Mode 7 only", NULL }, { "All", NULL }, { NULL, NULL } }, "Mode 7 only" },
+	{ "arq_snes_widescreen_sprites", "Widescreen Sprites", NULL,
+		"Sprites past the console's 256 columns: hidden as on the console, or shown. Games often park sprites "
+		"there.",
+		NULL, "video", { { "Hidden", NULL }, { "Shown", NULL }, { NULL, NULL } }, "Hidden" },
 	{ "arq_snes_aspect", "Aspect Ratio", NULL,
 		"The console's pixel shape (8:7, about 11:8 on PAL), 4:3 as on a TV, or square.",
 		NULL, "video", { { "8:7 PAR", "Console pixels (8:7)" }, { "4:3", NULL }, { "1:1", "Square pixels" }, { NULL, NULL } }, "8:7 PAR" },
@@ -1190,45 +1215,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Dark rows between the filtered picture's lines, like a CRT. Best with integer scaling or a smooth "
 		"frontend filter.",
 		NULL, "video", { { "Off", NULL }, { "Light", NULL }, { "Medium", NULL }, { "Dark", NULL }, { NULL, NULL } }, "Off" },
-	{ "arq_snes_hd_mode7", "HD Mode 7", NULL,
-		"Draws Mode 7's rotated, scaled layer 2x to 8x finer. Each step costs much more time. 5x to 8x need "
-		"Enable HD Scales. Fast and Balanced modes.",
-		NULL, "video", { { "Off", NULL }, { "2x", NULL }, { "3x", NULL }, { "4x", NULL }, { "5x", NULL }, { "6x", NULL }, { "7x", NULL },
-		  { "8x", NULL }, { NULL, NULL } }, "Off" },
-	{ "arq_snes_hd_scales", "Enable HD Scales", NULL,
-		"Room for HD Mode 7 at 5x to 8x, about four times 4x's memory. Applies when a game next starts.",
-		NULL, "video", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
-	{ "arq_snes_hd_mode7_perspective", "HD Mode 7 Perspective Correction", NULL,
-		"Smooths the slopes and horizon of tilted Mode 7 planes, as in racing games. Turn off if a game looks "
-		"wrong.",
-		NULL, "video", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
-	{ "arq_snes_widescreen", "Widescreen", NULL,
-		"Adds columns each side to fill a wider screen. Past the console's 256, layers show leftover video "
-		"memory: right on Mode 7 planes, often wrong elsewhere unless the game is patched. Fast and Balanced "
-		"modes; not with the Super Game Boy or interlaced pictures.",
-		NULL, "video", { { "Off", NULL }, { "16:10", NULL }, { "16:9", NULL }, { "2:1", NULL }, { "21:9", NULL }, { NULL, NULL } }, "Off" },
-	{ "arq_snes_widescreen_layers", "Widescreen Layers", NULL,
-		"Mode 7 only keeps other lines and status bars at console width, black at the sides. All widens every "
-		"line, for widescreen-patched games.",
-		NULL, "video", { { "Mode 7 only", NULL }, { "All", NULL }, { NULL, NULL } }, "Mode 7 only" },
-	{ "arq_snes_widescreen_sprites", "Widescreen Sprites", NULL,
-		"Sprites past the console's 256 columns: hidden as on the console, or shown. Games often park sprites "
-		"there.",
-		NULL, "video", { { "Hidden", NULL }, { "Shown", NULL }, { NULL, NULL } }, "Hidden" },
 	{ "arq_snes_sprite_limit", "Sprite Limit", NULL,
 		"The console shows 32 sprites (34 tiles) a line, causing flicker or gaps. No limit shows them all; "
 		"games still see the limit. Fast mode only.",
 		NULL, "video", { { "32 per line", NULL }, { "No limit", NULL }, { NULL, NULL } }, "32 per line" },
-	{ "arq_snes_layer_selection", "Layer Selection", NULL,
-		"Shows switches to hide backgrounds, sprites or color math, for ripping graphics. Only the picture "
-		"changes; run-ahead and states aren't affected.",
-		NULL, "video", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
-	LAYER_OPTION("bg1", "Background 1", "Which background is the playfield, the scenery or the status bar differs from game to game."),
-	LAYER_OPTION("bg2", "Background 2", NULL),
-	LAYER_OPTION("bg3", "Background 3", NULL),
-	LAYER_OPTION("bg4", "Background 4", NULL),
-	LAYER_OPTION("sprites", "Sprites", "Characters, enemies and shots."),
-	LAYER_OPTION("color_math", "Color Math", "Transparency and the other blends of the two screens. Hidden shows the main screen alone."),
 	{ "arq_snes_interpolation", "Interpolation", NULL,
 		"How the sound chip smooths samples: Gaussian as on the console, or sharper. The echo keeps the "
 		"console's.",
@@ -1237,14 +1227,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_snes_volume_msu1", "MSU-1 Volume", NULL, "An MSU-1 game's music and sound tracks.", NULL, "audio", VOLUME_VALUES, "100%" },
 	VOICE_OPTION(1), VOICE_OPTION(2), VOICE_OPTION(3), VOICE_OPTION(4),
 	VOICE_OPTION(5), VOICE_OPTION(6), VOICE_OPTION(7), VOICE_OPTION(8),
-	{ "arq_snes_channel_selection", "Channel Selection", NULL,
-		"Shows a switch per voice and sound source, for ripping music. A voice's echo still plays. Only the "
-		"sound changes; netplay, run-ahead and states aren't affected.",
-		NULL, "audio", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
-	CHANNEL_OPTION("gameboy", "Game Boy"), CHANNEL_OPTION("msu1", "MSU-1"),
-	CHANNEL_OPTION("voice1", "Voice 1"), CHANNEL_OPTION("voice2", "Voice 2"), CHANNEL_OPTION("voice3", "Voice 3"),
-	CHANNEL_OPTION("voice4", "Voice 4"), CHANNEL_OPTION("voice5", "Voice 5"), CHANNEL_OPTION("voice6", "Voice 6"),
-	CHANNEL_OPTION("voice7", "Voice 7"), CHANNEL_OPTION("voice8", "Voice 8"),
+	PORT_OPTION("1", "SNES Controller", "SNES Mouse", "Super Multitap", "NTT Data Keypad", "Twin Tap", "None", NULL, NULL, NULL),
+	PORT_OPTION("2", "SNES Controller", "SNES Mouse", "Super Multitap", "NTT Data Keypad", "Twin Tap", "None", "Super Scope",
+		"Justifier", "Two Justifiers"),
 	{ "arq_snes_turbo_buttons", "Turbo Buttons", NULL,
 		"Buttons that repeat while held. L3 and R3 are turbo L and R, and the right stick turbo A, B, X and Y "
 		"(Right Stick Turbo).",
@@ -1265,9 +1250,6 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_snes_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
-	PORT_OPTION("1", "SNES Controller", "SNES Mouse", "Super Multitap", "NTT Data Keypad", "Twin Tap", "None", NULL, NULL, NULL),
-	PORT_OPTION("2", "SNES Controller", "SNES Mouse", "Super Multitap", "NTT Data Keypad", "Twin Tap", "None", "Super Scope",
-		"Justifier", "Two Justifiers"),
 	{ "arq_snes_rumble", "Rumble", NULL,
 		"Pad rumble for homebrew that uses it; no SNES pad had rumble.",
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
@@ -1275,49 +1257,72 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Right stick: moves or points the crosshair; R fires, L is the Super Scope's Cursor or the "
 		"Justifier's off-screen shot, Select is Turbo, Start pauses, R3 centers. Light gun: a light gun or "
 		"the mouse pointer aims. Mouse: the mouse moves it, its buttons fire. Touch always aims and fires.",
-		NULL, "aim", { { "Right stick (pan)", "Right stick (moves)" }, { "Right stick (absolute)", "Right stick (points)" },
+		NULL, "input_guns", { { "Right stick (pan)", "Right stick (moves)" }, { "Right stick (absolute)", "Right stick (points)" },
 		{ "Light gun", NULL }, { "Mouse", NULL }, { NULL, NULL } }, "Right stick (pan)" },
 	{ "arq_snes_crosshair", "Light Gun Crosshair", "Crosshair",
 		"A cross where the Super Scope or Justifier points.",
-		NULL, "aim", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+		NULL, "input_guns", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
 	{ "arq_snes_aim_sensitivity", "Aim Sensitivity", "Sensitivity",
 		"How fast the stick, mouse and touch drags move the crosshair or SNES Mouse. Hold L2 for finer aim.",
-		NULL, "aim", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "150%", NULL },
+		NULL, "input_guns", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "150%", NULL },
 		{ "200%", NULL }, { "300%", NULL }, { NULL, NULL } }, "100%" },
 	{ "arq_snes_stick_invert", "Aim Stick Invert", "Stick Invert",
 		"Inverts the right stick's aim: side to side, up and down, or both.",
-		NULL, "aim", { { "Off", NULL }, { "Horizontal", NULL }, { "Vertical", NULL }, { "Both", NULL }, { NULL, NULL } }, "Off" },
+		NULL, "input_guns", { { "Off", NULL }, { "Horizontal", NULL }, { "Vertical", NULL }, { "Both", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_snes_motion_sensor", "Light Gun Motion", "Motion",
 		"Device motion moves the crosshair from where the stick aims: gyroscope (turning) or accelerometer "
 		"(tilting). R3 sets how you hold it as the middle.",
-		NULL, "aim", { { "Off", NULL }, { "Gyroscope", NULL }, { "Accelerometer", NULL }, { NULL, NULL } }, "Off" },
+		NULL, "input_guns", { { "Off", NULL }, { "Gyroscope", NULL }, { "Accelerometer", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_snes_motion_range", "Light Gun Motion Range", "Motion Range",
 		"Whole screen, to aim by motion alone, or a quarter either way, for fine aim on top of the stick.",
-		NULL, "aim", { { "Whole screen", NULL }, { "Fine", NULL }, { NULL, NULL } }, "Whole screen" },
+		NULL, "input_guns", { { "Whole screen", NULL }, { "Fine", NULL }, { NULL, NULL } }, "Whole screen" },
 	{ "arq_snes_motion_sensitivity", "Light Gun Motion Sensitivity", "Motion Sensitivity",
 		"How far to turn or tilt for a full sweep: about 20 degrees at 100%, less above.",
-		NULL, "aim", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "150%", NULL },
+		NULL, "input_guns", { { "25%", NULL }, { "50%", NULL }, { "75%", NULL }, { "100%", NULL }, { "150%", NULL },
 		{ "200%", NULL }, { "300%", NULL }, { NULL, NULL } }, "100%" },
 	{ "arq_snes_motion_invert", "Light Gun Motion Invert", "Motion Invert",
 		"Inverts the motion's aim: side to side, up and down, or both.",
-		NULL, "aim", { { "Off", NULL }, { "Horizontal", NULL }, { "Vertical", NULL }, { "Both", NULL }, { NULL, NULL } }, "Off" },
+		NULL, "input_guns", { { "Off", NULL }, { "Horizontal", NULL }, { "Vertical", NULL }, { "Both", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_snes_motion_rotation", "Light Gun Motion Sensor Rotation", "Motion Sensor Rotation",
 		"Rotates the sensor to match the screen if aim goes the wrong way. Usually 0 degrees in the app, "
 		"often 90 in RetroArch.",
-		NULL, "aim", { { "0", "0 degrees" }, { "90", "90 degrees" }, { "180", "180 degrees" }, { "270", "270 degrees" },
+		NULL, "input_guns", { { "0", "0 degrees" }, { "90", "90 degrees" }, { "180", "180 degrees" }, { "270", "270 degrees" },
 		{ NULL, NULL } }, "0" },
+	{ "arq_snes_layer_selection", "Layer Selection", NULL,
+		"Shows switches to hide backgrounds, sprites or color math, for ripping graphics. Only the picture "
+		"changes; run-ahead and states aren't affected.",
+		NULL, "advanced", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
+	LAYER_OPTION("bg1", "Background 1", "Which background is the playfield, the scenery or the status bar differs from game to game."),
+	LAYER_OPTION("bg2", "Background 2", NULL),
+	LAYER_OPTION("bg3", "Background 3", NULL),
+	LAYER_OPTION("bg4", "Background 4", NULL),
+	LAYER_OPTION("sprites", "Sprites", "Characters, enemies and shots."),
+	LAYER_OPTION("color_math", "Color Math", "Transparency and the other blends of the two screens. Hidden shows the main screen alone."),
+	{ "arq_snes_channel_selection", "Channel Selection", NULL,
+		"Shows a switch per voice and sound source, for ripping music. A voice's echo still plays. Only the "
+		"sound changes; netplay, run-ahead and states aren't affected.",
+		NULL, "advanced", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
+	CHANNEL_OPTION("gameboy", "Game Boy"), CHANNEL_OPTION("msu1", "MSU-1"),
+	CHANNEL_OPTION("voice1", "Voice 1"), CHANNEL_OPTION("voice2", "Voice 2"), CHANNEL_OPTION("voice3", "Voice 3"),
+	CHANNEL_OPTION("voice4", "Voice 4"), CHANNEL_OPTION("voice5", "Voice 5"), CHANNEL_OPTION("voice6", "Voice 6"),
+	CHANNEL_OPTION("voice7", "Voice 7"), CHANNEL_OPTION("voice8", "Voice 8"),
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
+// The sections and their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator. A
+// section's groups (section_name) follow it: the standalone frontend shows them on the section's page,
+// under their names, and RetroArch as entries of their own.
 static struct retro_core_option_v2_category categories[] = {
-	{ "system", "System", "The core's mode, threads and frame skip, the console's region, its memory at power-on and its chips' speeds." },
-	{ "video", "Video", "The picture's shape, edges and colors, the TV filter, and which layers it shows." },
-	{ "audio", "Audio", "The sound chip's interpolation, each voice's volume and the cartridge's own sound, and which channels play." },
-	{ "input", "Input", "Turbo, the D-pad and rumble." },
-	{ "aim", "Light Guns and Mouse",
+	{ "system", "System", "The core's mode, the console's region, its chips' speeds and its memory at power-on." },
+	{ "system_performance", "System: Performance", "Fast mode's threads, frame skipping and the SA-1 recompiler." },
+	{ "video", "Video", "The renderer, HD Mode 7 and widescreen, the picture's shape, edges and colors, and the TV filter." },
+	{ "audio", "Audio", "The sound chip's interpolation, each voice's volume and the cartridge's own sound." },
+	{ "input", "Input", "What's in each port, turbo, the D-pad and rumble." },
+	{ "input_guns", "Input: Light Guns and Mice",
 		"How the Super Scope and Justifiers aim, and the SNES Mouse's speed. The mouse moves with the mouse, "
 		"the right stick (R and L for its buttons) or a drag on the touchscreen, where a tap clicks. Shown "
 		"when one is plugged in." },
+	{ "advanced", "Advanced", "Switches to hide picture layers and mute sound channels, for ripping graphics and music." },
 	{ NULL, NULL, NULL },
 };
 
