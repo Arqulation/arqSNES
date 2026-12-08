@@ -1153,6 +1153,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"plain way.",
 		NULL, "system_performance", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
 #endif
+	{ "arq_snes_sgb_recompiler", "Super Game Boy Recompiler", NULL,
+		"Runs the Super Game Boy's Game Boy code as host code: same results, but the Super NES takes most of "
+		"the time, so it is seldom faster. Off runs it the plain way.",
+		NULL, "system_performance", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 #ifdef ARQ_SNES_HW
 	{ "arq_snes_renderer", "Renderer", NULL,
 		"Software: the CPU draws every line. OpenGL and Vulkan: Fast mode's lines are drawn on the GPU, with the "
@@ -1345,6 +1349,7 @@ static bool showOptions(void) {
 		{ "arq_snes_threads", !optionIs(environment, "arq_snes_mode", "Balanced") && !optionIs(environment, "arq_snes_mode", "Exact") },
 		{ "arq_snes_frame_skip", !optionIs(environment, "arq_snes_mode", "Balanced") && !optionIs(environment, "arq_snes_mode", "Exact") },
 		{ "arq_snes_sa1_recompiler", !optionIs(environment, "arq_snes_mode", "Balanced") && !optionIs(environment, "arq_snes_mode", "Exact") },
+		{ "arq_snes_sgb_recompiler", (!loaded || cart.icd) && sgbHasRecompiler() },
 		{ "arq_snes_hd_mode7", !optionIs(environment, "arq_snes_mode", "Exact") && optionIs(environment, "arq_snes_filter", "Off") },
 		{ "arq_snes_hd_scales", !optionIs(environment, "arq_snes_mode", "Exact") && optionIs(environment, "arq_snes_filter", "Off") },
 		{ "arq_snes_hd_mode7_perspective", !optionIs(environment, "arq_snes_mode", "Exact") && optionIs(environment, "arq_snes_filter", "Off") &&
@@ -2000,6 +2005,7 @@ static void readOptions(void) {
 	// Fast mode's threads: the sound's and the picture's, the picture's only, or none, for devices whose
 	// cores are busy.
 	systemRecompiler = !optionIs(environment, "arq_snes_sa1_recompiler", "Off");
+	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));
 	struct retro_variable threads = { "arq_snes_threads", NULL };
 	const char* threading = environment(RETRO_ENVIRONMENT_GET_VARIABLE, &threads) && threads.value ? threads.value : "All";
 	// All: as many as the cores the frontend gives the core allow, the sound's with three or more.
@@ -2327,6 +2333,8 @@ bool retro_load_game(const struct retro_game_info* info) {
 		return false;
 	}
 	askRenderer();
+	// The Super Game Boy's Game Boy starts as the option has it, generating no code when it's Off.
+	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));
 
 	free(game);
 	size_t size = info->size;
@@ -2412,6 +2420,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 		return false;
 	}
 	askRenderer();
+	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));
 	free(game);
 	game = NULL;
 	size_t size = 0;

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "sgb.h"
 #include "gb.h"
+#include "jit.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,8 @@ static struct GB* gb;
 // The game, padded to a power of two, at least 32 KiB, as arqGB banks it; and the boot ROM.
 static uint8_t* rom;
 static uint8_t* boot;
+// The Super Game Boy Recompiler option (sgbSetRecompiler), Off by default.
+static bool recompilerWanted = false;
 
 static uint8_t joypad(void* user, uint8_t select, bool write) {
 	(void) user;
@@ -162,6 +165,29 @@ static bool hasHuC3(void) {
 	return gb && gb->cart.mapper == GB_HUC3;
 }
 
+// Puts the Game Boy on the recompiler or the interpreter, as wanted. The recompiler starts the first time
+// it is wanted and then stays, the interpreter running through it while that is chosen
+// (gbJitSetInterpreter), so a Game Boy only ever on the interpreter generates no code.
+static void applyRecompiler(void) {
+	if (recompilerWanted && !gb->jit) {
+		gbJitInit(gb);
+	}
+	if (gb->jitInterpret == recompilerWanted) {
+		gbJitSetInterpreter(gb, !recompilerWanted);
+	}
+}
+
+void sgbSetRecompiler(bool on) {
+	recompilerWanted = on;
+	if (gb) {
+		applyRecompiler();
+	}
+}
+
+bool sgbHasRecompiler(void) {
+	return GB_JIT_BACKEND;
+}
+
 bool sgbLoad(const unsigned char* data, size_t size, const unsigned char* bootData, size_t bootSize) {
 	sgbUnload();
 	size_t room = 0x8000;
@@ -185,11 +211,15 @@ bool sgbLoad(const unsigned char* data, size_t size, const unsigned char* bootDa
 	}
 	gb->sgbJoypad = joypad;
 	gb->sgbLine = line;
+	applyRecompiler();
 	memset(rtcFile, 0, sizeof(rtcFile));
 	return true;
 }
 
 void sgbUnload(void) {
+	if (gb) {
+		gbJitDeinit(gb);
+	}
 	free(gb);
 	free(rom);
 	free(boot);

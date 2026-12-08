@@ -14,6 +14,10 @@ bool sgbLoad(const unsigned char* rom, size_t size, const unsigned char* boot, s
 void sgbUnload(void);
 bool sgbLoaded(void);
 void sgbReset(void);
+// The Super Game Boy Recompiler option: the Game Boy's code run as the host's, where Arqulators has a
+// recompiler for this host (sgbHasRecompiler), or on the interpreter. Takes effect at once.
+void sgbSetRecompiler(bool on);
+bool sgbHasRecompiler(void);
 // Runs about that many dots (4 MiHz clocks); says how many it ran. Its sound comes out as sample
 // pairs, left then right, one pair for every 128 dots.
 unsigned sgbRun(unsigned dots, unsigned* samples, const int16_t** audio);
