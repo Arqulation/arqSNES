@@ -27,6 +27,9 @@ void sgbRtcWrite(void);
 size_t sgbStateSize(void);
 void sgbStateSave(void* data);
 bool sgbStateLoad(const void* data, size_t size);
+// How much shorter the Game Boy's state was from a 32-bit build before arqulators' stateEnd (its
+// gb/gb.h): the bytes missing at its end, which are 0. None without a Game Boy.
+size_t sgbNarrowShortfall(void);
 
 // The ICD2's, which the Game Boy calls: a JOYP write, which gives back the four input bits, the same
 // bits for a read, and a line's shades (0 to 3) as they are done.

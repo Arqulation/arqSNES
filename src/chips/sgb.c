@@ -351,3 +351,7 @@ void sgbStateSave(void* data) {
 bool sgbStateLoad(const void* data, size_t size) {
 	return size == gbStateSize() && gbLoadState(gb, data, size);
 }
+
+size_t sgbNarrowShortfall(void) {
+	return gb ? sizeof(gb->stateEnd) : 0;
+}

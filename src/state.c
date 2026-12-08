@@ -5,6 +5,8 @@
 #include "fastppu.h"
 #include "chips/sgb.h"
 
+#include <stdlib.h>
+
 // A saved state is the machine and nothing else: the processors' structs as they are, the cartridge's
 // RAM, the part of the next frame already drawn, and a header that says which build's layout they are
 // in. Every struct starts out zeroed and
@@ -199,6 +201,28 @@ bool stateLoad(const void* data, size_t size) {
 	const size_t inputSize = old ? sizeof(struct OldInput) : sizeof(input);
 	sizes[4] = (u32) ppuSize;
 	sizes[5] = (u32) inputSize;
+	// A Super Game Boy state from a 32-bit build up to 1.1 (and the nightlies after it) has the Game
+	// Boy's part a few bytes short (sgbNarrowShortfall), and that part comes last before the canvas:
+	// widened, it loads as one from now.
+	const size_t shortfall = sgbNarrowShortfall();
+	if (shortfall && header.magic == STATE_MAGIC && (header.version == STATE_VERSION || old) && !memcmp(header.sizes, sizes, sizeof(sizes)) &&
+	    header.ramSize == cart.ramSize && header.extraSize == extraSize() - shortfall) {
+		const size_t at = stateSize() - sizeof(ppuCanvas) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize) - shortfall;
+		if (size < at) {
+			return false;
+		}
+		u8* wide = calloc(1, size + shortfall);
+		if (!wide) {
+			return false;
+		}
+		memcpy(wide, data, at);
+		memcpy(wide + at + shortfall, (const u8*) data + at, size - at);
+		header.extraSize = extraSize();
+		memcpy(wide, &header, sizeof(header));
+		const bool loaded = stateLoad(wide, size + shortfall);
+		free(wide);
+		return loaded;
+	}
 	if (header.magic != STATE_MAGIC || (header.version != STATE_VERSION && !old) || memcmp(header.sizes, sizes, sizeof(sizes)) ||
 	    header.ramSize != cart.ramSize || header.extraSize != extraSize() ||
 	    size < stateSize() - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize)) {
