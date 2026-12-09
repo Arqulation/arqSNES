@@ -1614,7 +1614,7 @@ void competitionWriteMCU(u32 address, u8 data);
 
 // --- Pirate cartridges' protection chips and bank switches ---
 
-enum { PIRATE_LATCH = 1, PIRATE_TEKKEN2, PIRATE_20, PIRATE_LATCH_BANK, PIRATE_FIXED };
+enum { PIRATE_LATCH = 1, PIRATE_CALC, PIRATE_20, PIRATE_LATCH_BANK, PIRATE_FIXED };
 
 struct Pirate {
 	u8 board;
@@ -1633,8 +1633,8 @@ void pirateBankWrite(u32 address, u8 data);
 u8 pirateFixedRead(u32 address, u8 data);
 u8 pirateOpenRead(u32 address, u8 data);
 void pirateNoWrite(u32 address, u8 data);
-u8 pirateTekkenRead(u32 address, u8 data);
-void pirateTekkenWrite(u32 address, u8 data);
+u8 pirateCalcRead(u32 address, u8 data);
+void pirateCalcWrite(u32 address, u8 data);
 u8 pirate20Read(u32 address, u8 data);
 void pirate20Write(u32 address, u8 data);
 

@@ -103,10 +103,11 @@ Phase 3: the board database is generated from ares's (`tools/boards.py`). Chips 
   are known by their SHA-256, as ares's database knows them; their DSP-1 needs `dsp1.rom`. Both match
   ares through a round's end;
 - pirate cartridges' chips, from MAME: the latch that gives a written byte back with its bits moved
-  round, Tekken 2's chip, the Korean 20-in-1's bank switch and the chip that answers with the same
-  four bytes anywhere in banks 80-bf. One latch board also switches the bank seen at 00 by a write in
-  banks c0 and up, which MAME doesn't have: it was worked out from the cartridge's own code. Their
-  headers say nothing true, so the cartridges are known by their SHA-256;
+  round, the calculator of a bootleg port of a 3D fighting game, the Korean 20-in-1's bank switch and
+  the chip that answers with the same four bytes anywhere in banks 80-bf. One latch board also
+  switches the bank seen at 00 by a write in banks c0 and up, which MAME doesn't have: it was worked
+  out from the cartridge's own code. Their headers say nothing true, so the cartridges are known by
+  their SHA-256;
 - the other controllers: the mouse in either port, and in the second the Super Multitap with four
   pads, the Super Scope and one or two Justifiers. A gun's light is taken from where the beam is, as
   ares takes it, but the frontend gives where it points in the picture, where ares moves a cursor;

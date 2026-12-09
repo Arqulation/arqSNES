@@ -5,6 +5,7 @@
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
 #include "snes.h"
 #include "chips/sgb.h"
+#include "crc32.h"
 #include "sha256.h"
 
 #include <stdio.h>
@@ -105,13 +106,14 @@ static u32 expansionRamSize(void) {
 	return 0;
 }
 
-// Hardware the header gets wrong, by the title it carries: a title a character too long runs over
-// the map mode.
+// Hardware the header gets wrong, by the CRC-32 of all 21 bytes of the title it carries: a title a
+// character too long runs over the map mode.
 static const struct {
-	const char* title;
+	u32 titleCrc;
 	const char* mode;
 } titleModes[] = {
-	{ "YUYU NO QUIZ DE GO!GO", "LOROM-" },
+	// A 1992 quiz game.
+	{ 0x3d36b8d8, "LOROM-" },
 };
 
 // The board's name, in ares's form: [slot]-[coprocessor]-[mapper]-[ram]-[rtc]. Plain leaves out all
@@ -167,9 +169,9 @@ static void boardName(char* board, size_t size, bool plain) {
 		snprintf(board, size, "ST-%s", mode);
 	}
 
+	u32 titleCrc = arqCrc32(&rom[headerAddress + 0x10], 21);
 	for (size_t n = 0; n < sizeof(titleModes) / sizeof(*titleModes); ++n) {
-		size_t length = strlen(titleModes[n].title);
-		if (!memcmp(&rom[headerAddress + 0x10], titleModes[n].title, length) && length == 21) {
+		if (titleCrc == titleModes[n].titleCrc) {
 			mode = titleModes[n].mode;
 		}
 	}
@@ -361,17 +363,21 @@ static bool partSupported(u16 part) {
 }
 
 // Which of the NEC DSPs' programs a game's cartridge has, which its header doesn't say: by the title
-// in its header. The rest have the DSP-1B.
+// in its header, its length and CRC-32 (titleCrcIs). The rest have the DSP-1B.
 static const struct {
-	const char* title;
+	u32 titleLength;
+	u32 titleCrc;
 	const char* firmware;
 } necdspFirmwareTable[] = {
-	{ "PILOTWINGS", "dsp1" },
-	{ "DUNGEON MASTER", "dsp2" },
-	// SD Gundam GX, in half-width katakana.
-	{ "SD\xb6\xde\xdd\xc0\xde\xd1GX", "dsp3" },
-	{ "PLANETS CHAMP TG3000", "dsp4" },
-	{ "TOP GEAR 3000", "dsp4" },
+	// A 1990 flight game.
+	{ 10, 0x28b0be9b, "dsp1" },
+	// A 1991 first-person dungeon game.
+	{ 14, 0x5d0bc14f, "dsp2" },
+	// A 1994 mecha strategy game, its title in half-width katakana.
+	{ 10, 0x0e4fd68d, "dsp3" },
+	// A futuristic racing game, by its Japanese title and by its Western one.
+	{ 20, 0x2baf9d1a, "dsp4" },
+	{ 13, 0x354c03e2, "dsp4" },
 };
 
 // Cartridges with no header to go by, known by their hash: the event cartridges as ares's database
@@ -401,7 +407,7 @@ static const struct KnownCart {
 	{ "1b0d48a664e1ab97f030e337a808f4926fa5afee6efb74229d8d1cb1029df6cf", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_LATCH },
 	{ "39f7dfb078a22eeb9863abe77dd872728b8132cbbf05dc0fcea731567882755f", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_LATCH },
 	{ "b31794a8573221c655852d7255da7c624db097a9dee7e5b6159d01559352e520", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_LATCH },
-	{ "6524f8d287d48eca04350c9f117272498b8516aa3bbfb8aa96a8c9a30652ce6e", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_TEKKEN2 },
+	{ "6524f8d287d48eca04350c9f117272498b8516aa3bbfb8aa96a8c9a30652ce6e", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_CALC },
 	{ "a58801f2a07e0886d14a8a85a787ab63bc7f2cf43248fe04f6fbc09cb3c77448", 0x100000, "LOROM", 0, 0, PIRATE_20 },
 	{ "82b80fc6181d19bc75a4fcc84d7785e4e51041c8bebbc4411616e7269316a58c", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_LATCH_BANK },
 	{ "33199abf110994c5e8120ea33c8f9a55a93271bcfdc3d52dbd60cd313b0904d2", 0x200000, "LOROM-RAM#A", 0x2000, 0, PIRATE_FIXED },
@@ -409,7 +415,7 @@ static const struct KnownCart {
 	// Dumps of 8 MiB that hold the game twice.
 	{ "e364ab10890ff8f21111d542c5649f72f36bd2c2cdf3904fb5924307c50a78fa", 0x800000, "EXHIROM", 0, 0, PIRATE_LATCH },
 	{ "dc85b66e60c770b2ec7d81af90df4c4f4911b32c2e7f031afc2140a5bf746fa0", 0x800000, "EXHIROM", 0, 0, PIRATE_LATCH },
-	{ "2707c4b19134af5d8723fadf29f812b573ed83d5669d4bffbf4496c8ef42dd5a", 0x800000, "EXHIROM", 0, 0, PIRATE_TEKKEN2 },
+	{ "2707c4b19134af5d8723fadf29f812b573ed83d5669d4bffbf4496c8ef42dd5a", 0x800000, "EXHIROM", 0, 0, PIRATE_CALC },
 };
 
 static const struct BoardEntry* findBoard(const char* name) {
@@ -455,21 +461,31 @@ static bool titleIs(const char* title) {
 	return true;
 }
 
+// The same by the title's length and CRC-32, less the spaces or empty bytes padding it.
+static bool titleCrcIs(u32 length, u32 crc) {
+	const u8* title = &rom[headerAddress + 0x10];
+	u32 used = 21;
+	while (used && (title[used - 1] == 0x20 || title[used - 1] == 0x00 || title[used - 1] == 0xff)) {
+		--used;
+	}
+	return used == length && arqCrc32(title, used) == crc;
+}
+
 static const char* necdspFirmwareName(void) {
 	if (cart.competition) {
 		return "dsp1";
 	}
 	for (size_t n = 0; n < sizeof(necdspFirmwareTable) / sizeof(*necdspFirmwareTable); ++n) {
-		if (titleIs(necdspFirmwareTable[n].title)) {
+		if (titleCrcIs(necdspFirmwareTable[n].titleLength, necdspFirmwareTable[n].titleCrc)) {
 			return necdspFirmwareTable[n].firmware;
 		}
 	}
 	return "dsp1b";
 }
 
-// The same for the uPD96050: the ST011 by title, the rest the ST010.
+// The same for the uPD96050: the ST011 by title, a 1993 shogi game's, the rest the ST010.
 static const char* stFirmwareName(void) {
-	if (titleIs("2DAN MORITA SHOUGI")) {
+	if (titleCrcIs(18, 0x5120e93f)) {
 		return "st011";
 	}
 	return "st010";
@@ -957,8 +973,8 @@ void cartMap(void) {
 		busMap(pirateFixedRead, pirateNoWrite, "80-bf:8000-ffff", 0, 0, 0);
 		busMap(pirateOpenRead, pirateNoWrite, "c0-ff:0000-ffff", 0, 0, 0);
 	}
-	if (pirate.board == PIRATE_TEKKEN2) {
-		busMap(pirateTekkenRead, pirateTekkenWrite, "80-bf:8000-87ff", 0, 0, 0);
+	if (pirate.board == PIRATE_CALC) {
+		busMap(pirateCalcRead, pirateCalcWrite, "80-bf:8000-87ff", 0, 0, 0);
 	}
 	if (pirate.board == PIRATE_20) {
 		busMap(pirate20Read, pirate20Write, "00-7d,80-ff:8000-ffff", 0, 0, 0);

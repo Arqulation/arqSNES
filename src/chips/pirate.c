@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
- * Ported from MAME; the Tekken 2 chip as d4s and nocash worked it out. */
+ * Ported from MAME; the bootleg fighting game's calculator as d4s and nocash worked it out. */
 #include "../snes.h"
 
 // The protection chips and bank switches of pirate cartridges, as MAME has them.
@@ -70,9 +70,9 @@ void pirateNoWrite(u32 address, u8 data) {
 	(void) data;
 }
 
-// Tekken 2's: reads and writes alike of 80-bf:8000-87ff build a value by their address lines A8-A10,
-// and a read at x1xx gives it back shifted or stepped.
-static void tekkenUpdate(u32 address) {
+// The calculator of a bootleg port of a 3D fighting game: reads and writes alike of 80-bf:8000-87ff
+// build a value by their address lines A8-A10, and a read at x1xx gives it back shifted or stepped.
+static void calcUpdate(u32 address) {
 	switch (address & 0x700) {
 	case 0x000: P.prot = 0; break;
 	case 0x100: break;
@@ -86,8 +86,8 @@ static void tekkenUpdate(u32 address) {
 	}
 }
 
-u8 pirateTekkenRead(u32 address, u8 data) {
-	tekkenUpdate(address);
+u8 pirateCalcRead(u32 address, u8 data) {
+	calcUpdate(address);
 	if ((address & 0x700) != 0x100) {
 		return data;
 	}
@@ -98,9 +98,9 @@ u8 pirateTekkenRead(u32 address, u8 data) {
 	return P.prot & 0x10 ? value - 1 : value + 1;
 }
 
-void pirateTekkenWrite(u32 address, u8 data) {
+void pirateCalcWrite(u32 address, u8 data) {
 	(void) data;
-	tekkenUpdate(address);
+	calcUpdate(address);
 }
 
 // The Korean 20-in-1: a write to 00:8000-8fff picks the game's first 32 KiB bank in bits 0-4; bit 7
