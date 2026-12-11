@@ -7,7 +7,7 @@ set(APP_ACCENT Purple)
 set(APP_JAVA_PACKAGE org.arq_snes.app)
 set(APP_JAVA_CLASS Arq_snes)
 # Its version, and how it's built: the CMake option that turns it on, and its target.
-set(APP_VERSION 1.1)
+set(APP_VERSION 1.2)
 set(APP_BUILD_OPTION ARQ_SNES_APP)
 set(APP_BUILD_TARGET arq_snes-app)
 # For the desktop: what it is, and the files it opens.
