@@ -2011,8 +2011,9 @@ void w65816Loaded(struct W65816* r) {
 // The counters as counterTickScanline keeps them: a frame of one region's lines or one more, a line
 // of 1360, 1364 or 1368 clocks, the line within the frame, and the clock within the line, which
 // every step moves on by an even count and fastCatch brings back within it. stepExact ends a line
-// only at its end exactly, so one odd or past it would run on for billions of clocks.
-static void counterLoaded(struct Counter* counter) {
+// only at its end exactly, so one odd or past it would run on for billions of clocks; the PPU ends
+// a frame only as a line it counts to starts.
+void counterLoaded(struct Counter* counter) {
 	stateBool(&counter->interlace);
 	stateBool(&counter->field);
 	u32 const v = counter->vperiod;

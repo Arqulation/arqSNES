@@ -493,6 +493,8 @@ static inline u32 counterHdot(const struct Counter* counter) {
 }
 // Moves on to the next line: its number and length. Whoever owns the counter then does its own work.
 void counterTickScanline(struct Counter* counter);
+// A state was loaded: the counter brought within the lines and clocks it counts (cpu.c).
+void counterLoaded(struct Counter* counter);
 
 // --- The bus ---
 

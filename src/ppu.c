@@ -1265,7 +1265,10 @@ static void frameOut(void) {
 	systemFrameEvent();
 }
 
+static void stopLoaded(void);
+
 void ppuLoaded(void) {
+	stopLoaded();
 	memset(canvasKept, 0, sizeof(canvasKept));
 #if !defined(ARQ_SNES_DOT)
 	moreSpritesReady = false;
@@ -4350,6 +4353,45 @@ static void ppuRunExact(void) {
 			STEP(ppu.counter.hperiod - HCOUNTER);
 		}
 	}
+}
+
+// ppuRunExact's stops are numbered from 1 to this.
+enum { STOPS = __COUNTER__ };
+
+// After a state is loaded (and as the PPU powers on, before it is reset): its counter as the S-CPU's
+// (counterLoaded), as a frame ends only as a line the PPU counts to starts; where it stopped, one of
+// ppuRunExact's stops, Balanced mode's form or 0, a line's start, which with any other it never left;
+// at a line's start H = 0, and in Balanced mode's form 0 or BALANCED_DRAW, the only places it is left
+// at (at any other it never started a line again); a step's wait to the line's end at most, as a
+// longer one went past lines without starting them; the clock in the line's visible part even and
+// within its 1080; the sprite fetch's place in its 32 sprites, 34 tiles and 128 objects, and a sprite's
+// width in tiles (8 at most); and the sprite tables in use, a bool.
+static void stopLoaded(void) {
+	counterLoaded(&ppu.counter);
+	if (ppu.resume > STOPS && ppu.resume != BALANCED_FORM) {
+		ppu.resume = 0;
+	}
+	if (ppu.resume == 0 || (ppu.resume == BALANCED_FORM && ppu.counter.hcounter != BALANCED_DRAW)) {
+		ppu.counter.hcounter = 0;
+	}
+	u32 const rest = (ppu.counter.hperiod - ppu.counter.hcounter) >> 1;
+	if (ppu.wait > rest) {
+		ppu.wait = rest;
+	}
+	if (ppu.cycle > 1080 || (ppu.cycle & 1)) {
+		ppu.cycle = 1080;
+	}
+	if (ppu.fetch.i < -1 || ppu.fetch.i > 31) {
+		ppu.fetch.i = -1;
+	}
+	if (ppu.fetch.n > 33) {
+		ppu.fetch.n = 33;
+	}
+	ppu.fetch.sprite &= 127;
+	if (ppu.fetch.tileWidth > 8) {
+		ppu.fetch.tileWidth = 8;
+	}
+	stateBool(&ppu.obj.active);
 }
 
 void ppuPower(bool reset) {

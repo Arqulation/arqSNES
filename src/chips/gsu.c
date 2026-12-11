@@ -145,14 +145,16 @@ enum {
 	FIRST_LABEL = 512,
 };
 
-// The frame of the subroutine running.
-#define FR gsu.stack[gsu.depth - 1]
+// The frame of the subroutine running. A state from elsewhere can make the depth anything, so the
+// stack is indexed within its sixteen frames (it goes eight deep at most), the same frames for every
+// depth it reaches.
+#define FR gsu.stack[(gsu.depth - 1) & 15]
 
 // The arguments are worked out in the caller's frame, before the new one is pushed.
 #define CALL_(sub, n, va, vb, vc) \
 	do { \
 		u32 argA = (va), argB = (vb), argC = (vc); \
-		struct GsuFrame* frame = &gsu.stack[gsu.depth++]; \
+		struct GsuFrame* frame = &gsu.stack[gsu.depth++ & 15]; \
 		frame->ret = (n); \
 		frame->a = argA; \
 		frame->b = argB; \
@@ -165,7 +167,7 @@ enum {
 #define CALL(sub, va, vb, vc) CALL_X(sub, FIRST_LABEL + __COUNTER__, va, vb, vc)
 #define RETURN() \
 	do { \
-		gsu.state = gsu.stack[--gsu.depth].ret; \
+		gsu.state = gsu.stack[--gsu.depth & 15].ret; \
 		goto dispatch; \
 	} while (0)
 
@@ -321,7 +323,8 @@ dispatch:
 		RETURN();
 
 	// The next opcode byte into the pipeline, a: its address. Through the cache when the address is
-	// in it, filling a line of 16 when it isn't valid yet.
+	// in it, filling a line of 16 when it isn't valid yet. c (where in the cache) and d (where the fill
+	// is) come from the state after a stop, so they are kept within the cache's 512 bytes.
 	case SUB_READ_OPCODE:
 		FR.c = (u16) (FR.a - gsu.cbr);
 		if (FR.c < 512) {
@@ -330,16 +333,16 @@ dispatch:
 				FR.e = (gsu.pbr << 16) + ((gsu.cbr + FR.d) & 0xfff0);
 				for (FR.b = 0; FR.b < 16; ++FR.b) {
 					STEP(gsu.clsr ? 5 : 6);
-					READ(gsu.cache[FR.d], FR.e);
+					READ(gsu.cache[FR.d & 511], FR.e);
 					FR.d++;
 					FR.e++;
 				}
-				gsu.cacheValid[FR.c >> 4] = true;
-				gsuJitLine(FR.c >> 4);
+				gsu.cacheValid[FR.c >> 4 & 31] = true;
+				gsuJitLine(FR.c >> 4 & 31);
 			} else {
 				STEP(gsu.clsr ? 1 : 2);
 			}
-			gsu.pipeline = gsu.cache[FR.c];
+			gsu.pipeline = gsu.cache[FR.c & 511];
 		} else if (gsu.pbr <= 0x5f) {
 			// ROM
 			SYNC_ROM_BUFFER();
@@ -354,36 +357,38 @@ dispatch:
 		gsu.modified[15] = false;
 		RETURN();
 
-	// A pixel cache to RAM, a: which.
+	// A pixel cache to RAM, a: which. After a stop a (which) and d (the planes, 2, 4 or 8) come from the
+	// state, so the cache is one of the two and the planes fewer than 16: b, which a pixel is shifted
+	// by, stays below that.
 	case SUB_FLUSH:
-		if (gsu.pixelcache[FR.a].bitpend == 0x00) {
+		if (gsu.pixelcache[FR.a & 1].bitpend == 0x00) {
 			RETURN();
 		}
 		{
-			u8 x = gsu.pixelcache[FR.a].offset << 3;
-			u8 y = gsu.pixelcache[FR.a].offset >> 5;
+			u8 x = gsu.pixelcache[FR.a & 1].offset << 3;
+			u8 y = gsu.pixelcache[FR.a & 1].offset >> 5;
 			u32 bpp;
 			FR.c = pixelAddress(x, y, &bpp);
 			FR.d = bpp;
 		}
-		for (FR.b = 0; FR.b < FR.d; ++FR.b) {
+		for (FR.b = 0; FR.b < (FR.d & 15); ++FR.b) {
 			{
 				u32 byte = ((FR.b >> 1) << 4) + (FR.b & 1);
 				u8 data = 0x00;
 				for (u32 x = 0; x < 8; ++x) {
-					data |= ((gsu.pixelcache[FR.a].data[x] >> FR.b) & 1) << x;
+					data |= ((gsu.pixelcache[FR.a & 1].data[x] >> FR.b) & 1) << x;
 				}
 				FR.e = byte << 8 | data;
 			}
-			if (gsu.pixelcache[FR.a].bitpend != 0xff) {
+			if (gsu.pixelcache[FR.a & 1].bitpend != 0xff) {
 				STEP(gsu.clsr ? 5 : 6);
 				READ(gsu.result, FR.c + (FR.e >> 8));
-				FR.e = (FR.e & 0xff00) | ((FR.e & gsu.pixelcache[FR.a].bitpend) | (gsu.result & ~gsu.pixelcache[FR.a].bitpend));
+				FR.e = (FR.e & 0xff00) | ((FR.e & gsu.pixelcache[FR.a & 1].bitpend) | (gsu.result & ~gsu.pixelcache[FR.a & 1].bitpend));
 			}
 			STEP(gsu.clsr ? 5 : 6);
 			WRITE(FR.c + (FR.e >> 8), FR.e & 0xff);
 		}
-		gsu.pixelcache[FR.a].bitpend = 0x00;
+		gsu.pixelcache[FR.a & 1].bitpend = 0x00;
 		RETURN();
 
 	// plot, a: x, b: y, eight bits each.
@@ -429,7 +434,9 @@ dispatch:
 		}
 		RETURN();
 
-	// rpix, a: x, b: y, eight bits each. The result is in gsu.result.
+	// rpix, a: x, b: y, eight bits each. The result is in gsu.result. After a stop in its reads, a (the
+	// pixel's bit) and e (the plane), which it shifts by, and d's count of planes come from the state:
+	// they are kept within a byte's eight bits and 16 planes.
 	case SUB_RPIX:
 		FR.a &= 0xff;
 		FR.b &= 0xff;
@@ -441,10 +448,10 @@ dispatch:
 			FR.d = bpp << 8;
 		}
 		FR.a = (FR.a & 7) ^ 7;
-		for (FR.e = 0; FR.e < (FR.d >> 8); ++FR.e) {
+		for (FR.e = 0; FR.e < (FR.d >> 8 & 15); ++FR.e) {
 			STEP(gsu.clsr ? 5 : 6);
 			READ(gsu.result, FR.c + ((FR.e >> 1) << 4) + (FR.e & 1));
-			FR.d |= ((gsu.result >> FR.a) & 1) << FR.e;
+			FR.d |= ((gsu.result >> (FR.a & 7)) & 1) << (FR.e & 7);
 		}
 		gsu.result = FR.d & 0xff;
 		RETURN();
@@ -1247,7 +1254,36 @@ void gsuWriteRamCPU(u32 address, u8 data) {
 	cart.ram[address] = data;
 }
 
+// After a state is loaded: the source and destination registers (R0-R15, which the instructions index
+// the registers by), the screen's height and color depth (two bits each; the depth shifts a plot's
+// count of planes), the clocks left on the ROM and RAM buffers (6 at most), the cache's base (a
+// 16-byte line), the program and ROM banks (7 bits) and every bool. The call stack and what its frames
+// index by are kept in range where they are used (gsuRunExact).
 void gsuLoaded(void) {
+	gsu.sreg &= 15;
+	gsu.dreg &= 15;
+	gsu.scmr.ht &= 3;
+	gsu.scmr.md &= 3;
+	if (gsu.romcl > 6) {
+		gsu.romcl = 6;
+	}
+	if (gsu.ramcl > 6) {
+		gsu.ramcl = 6;
+	}
+	gsu.cbr &= 0xfff0;
+	gsu.pbr &= 0x7f;
+	gsu.rombr &= 0x7f;
+	static bool* const flags[] = { &gsu.rambr, &gsu.scmr.ron, &gsu.scmr.ran, &gsu.por.obj, &gsu.por.freezehigh, &gsu.por.highnibble,
+		&gsu.por.dither, &gsu.por.transparent, &gsu.bramr, &gsu.cfgr.irq, &gsu.cfgr.ms0, &gsu.clsr };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+	for (int n = 0; n < 16; ++n) {
+		stateBool(&gsu.modified[n]);
+	}
+	for (int n = 0; n < 32; ++n) {
+		stateBool(&gsu.cacheValid[n]);
+	}
 	gsuJitDrop();
 }
 

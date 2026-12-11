@@ -643,7 +643,33 @@ static void loopCheck(void) {
 static u32 pendingCount;
 static void viewTake(void);
 
+// After a state is loaded: the idle cycles an instruction has left (6 at most), the processor's modes
+// (five bits, as the status registers' writes and the exceptions give them), the kinds of access
+// (the seven bits armGet and loadFinish look at), the timer and its latch (24 bits) and every bool.
 void st018Loaded(void) {
+	if (S.idles > 6) {
+		S.idles = 6;
+	}
+	struct ArmPsr* const psrs[] = { &S.cpsr, &S.spsrNull, &S.spsrFiq, &S.spsrIrq, &S.spsrSvc, &S.spsrAbt, &S.spsrUnd };
+	for (size_t i = 0; i < sizeof(psrs) / sizeof(psrs[0]); ++i) {
+		struct ArmPsr* p = psrs[i];
+		p->m &= 0x1f;
+		bool* const bits[] = { &p->t, &p->f, &p->i, &p->v, &p->c, &p->z, &p->n, &p->readonly };
+		for (size_t b = 0; b < sizeof(bits) / sizeof(bits[0]); ++b) {
+			stateBool(bits[b]);
+		}
+	}
+	S.cpsrMode &= 0x1f;
+	S.mode &= 0x7f;
+	S.access &= 0x7f;
+	S.bridge.timer &= 0xffffff;
+	S.bridge.timerlatch &= 0xffffff;
+	static bool* const flags[] = { &S.usr, &S.pipeline.reload, &S.pipeline.fetch.irq, &S.pipeline.fetch.thumb, &S.pipeline.decode.irq,
+		&S.pipeline.decode.thumb, &S.pipeline.execute.irq, &S.pipeline.execute.thumb, &S.carry, &S.irq, &S.nonsequential,
+		&S.bridge.cputoarmReady, &S.bridge.armtocpuReady, &S.bridge.reset, &S.bridge.ready, &S.bridge.signal };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
 	loop.valid = false;
 	pendingCount = 0;
 	viewTake();
@@ -1309,7 +1335,8 @@ dispatch:
 		for (S.index = listFrom(S.list, 0); S.index < 16; S.index = listFrom(S.list, S.index + 1)) {
 			if (FLAG(20)) {
 				READ(S.value, WORD, S.rn);
-				setR(S.index, S.value);
+				// After a stop in the read the register comes from the state: one of the 16.
+				setR(S.index & 15, S.value);
 			} else {
 				WRITE(WORD, S.rn, getR(S.index) + (S.index == 15 ? 4 : 0));
 				// The writeback comes after the first access; a write to the program counter wins.
