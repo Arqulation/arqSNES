@@ -947,7 +947,8 @@ void videoFrame(const u32* canvas);
 size_t stateSize(void);
 // Taken between frames, after systemRunFrame. False if size is too small.
 bool stateSave(void* data, size_t size);
-// False if the state is another build's, another game's, or cut short.
+// False if the state is another build's, another game's, or cut short, or if the Super Game Boy's
+// Game Boy refuses its part; the machine is then left as it was.
 bool stateLoad(const void* data, size_t size);
 
 // --- NEC uPD7725 / uPD96050 (DSP-1 to DSP-4, ST010, ST011) ---

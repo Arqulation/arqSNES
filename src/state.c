@@ -89,6 +89,7 @@ static u8* putExtra(u8* out) {
 	return out;
 }
 
+// The Super Game Boy's part is loaded before the rest (stateLoad), and passed over here.
 static const u8* getExtra(const u8* in) {
 	u32 size = 0;
 	u8* data;
@@ -105,10 +106,7 @@ static const u8* getExtra(const u8* in) {
 		memcpy(data, in, size);
 		in += size;
 	}
-	if (sgbStateSize()) {
-		sgbStateLoad(in, sgbStateSize());
-		in += sgbStateSize();
-	}
+	in += sgbStateSize();
 	return in;
 }
 
@@ -227,6 +225,16 @@ bool stateLoad(const void* data, size_t size) {
 	    header.ramSize != cart.ramSize || header.extraSize != extraSize() ||
 	    size < stateSize() - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize)) {
 		return false;
+	}
+
+	// The Super Game Boy's Game Boy checks its part before taking it (arqGB's gbLoadState) and refuses
+	// one for another cartridge or model, leaving the Game Boy as it was: it goes first, so nothing of
+	// the rest has been taken then. Its part is the last before the canvas.
+	if (sgbStateSize()) {
+		const size_t at = stateSize() - sizeof(ppuCanvas) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize) - sgbStateSize();
+		if (!sgbStateLoad((const u8*) data + at, sgbStateSize())) {
+			return false;
+		}
 	}
 
 	// Whether the machine is PAL comes from the cartridge, which a state can't change.
