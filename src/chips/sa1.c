@@ -38,9 +38,12 @@ enum {
 #define LABEL_(n) (FIRST_LABEL + (n))
 #define LABEL_X(n) LABEL_(n)
 
+// The stack's place is taken within its four (an instruction goes at most two calls deep), as a state
+// that stopped inside a call has its depth and its places to come back to, which a state from
+// elsewhere can make anything.
 #define CALL_(sub, n) \
 	do { \
-		sa1.stack[sa1.depth++] = (n); \
+		sa1.stack[sa1.depth++ & 3] = (n); \
 		sa1.state = (sub); \
 		goto dispatch; \
 	case (n):; \
@@ -49,7 +52,7 @@ enum {
 #define CALL(sub) CALL_X(sub, LABEL_X(__COUNTER__))
 #define RETURN() \
 	do { \
-		sa1.state = sa1.stack[--sa1.depth]; \
+		sa1.state = sa1.stack[--sa1.depth & 3]; \
 		goto dispatch; \
 	} while (0)
 
@@ -2127,7 +2130,51 @@ void sa1Power(void) {
 	romPagesCPU();
 }
 
+// After a state is loaded: the ROM's banks (3 bits each: past them busMirror never finishes on a
+// ROM whose size isn't a power of two), the BW-RAM's bank for the S-CPU and the SA-1 (5 and 7
+// bits), its protected size (a shift of 4 bits), the character conversion's bits a pixel and size
+// (2 at most and 5 at most, shifts), the DMA's source (two bits) and its line, the variable-length
+// data's bits (1 to 16) and place in its byte (a shift), the 24-bit addresses, the counters' lines
+// a frame, as the console has them, and every bool. Where it stopped and the calls it was in are
+// kept within its stack where they are used (CALL_ and RETURN). Then the ROM's pages.
 void sa1Loaded(void) {
+	w65816Loaded(&sa1.r);
+	sa1.io.cb &= 7;
+	sa1.io.db &= 7;
+	sa1.io.eb &= 7;
+	sa1.io.fb &= 7;
+	sa1.io.sbm &= 0x1f;
+	sa1.io.cbm &= 0x7f;
+	sa1.io.bwp &= 15;
+	if (sa1.io.dmacb > 2) {
+		sa1.io.dmacb = 2;
+	}
+	if (sa1.io.dmasize > 5) {
+		sa1.io.dmasize = 5;
+	}
+	sa1.io.sd &= 3;
+	sa1.dmaLine &= 15;
+	if (!sa1.io.vb || sa1.io.vb > 16) {
+		sa1.io.vb = 16;
+	}
+	sa1.io.vbit &= 7;
+	sa1.io.dsa &= 0xffffff;
+	sa1.io.dda &= 0xffffff;
+	sa1.io.va &= 0xffffff;
+	sa1.dmaSource &= 0xffffff;
+	sa1.dmaTarget &= 0xffffff;
+	sa1.status.scanlines = sys.pal ? 312 : 262;
+	static bool* const flags[] = { &sa1.status.interruptPending, &sa1.bwramDma, &sa1.dmaStart, &sa1.io.sa1_irq, &sa1.io.sa1_rdyb,
+		&sa1.io.sa1_resb, &sa1.io.sa1_nmi, &sa1.io.cpu_irqen, &sa1.io.chdma_irqen, &sa1.io.cpu_irqcl, &sa1.io.chdma_irqcl,
+		&sa1.io.cpu_irq, &sa1.io.cpu_ivsw, &sa1.io.cpu_nvsw, &sa1.io.sa1_irqen, &sa1.io.timer_irqen, &sa1.io.dma_irqen,
+		&sa1.io.sa1_nmien, &sa1.io.sa1_irqcl, &sa1.io.timer_irqcl, &sa1.io.dma_irqcl, &sa1.io.sa1_nmicl, &sa1.io.hvselb,
+		&sa1.io.ven, &sa1.io.hen, &sa1.io.cbmode, &sa1.io.dbmode, &sa1.io.ebmode, &sa1.io.fbmode, &sa1.io.sw46, &sa1.io.swen,
+		&sa1.io.cwen, &sa1.io.dmaen, &sa1.io.dprio, &sa1.io.cden, &sa1.io.cdsel, &sa1.io.dd, &sa1.io.chdend, &sa1.io.bbf,
+		&sa1.io.acm, &sa1.io.md, &sa1.io.hl, &sa1.io.cpu_irqfl, &sa1.io.chdma_irqfl, &sa1.io.sa1_irqfl, &sa1.io.timer_irqfl,
+		&sa1.io.dma_irqfl, &sa1.io.sa1_nmifl, &sa1.io.overflow };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
 	timerRoom = 0;
 	romPagesCPU();
 }

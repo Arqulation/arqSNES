@@ -540,7 +540,51 @@ bool bsRunning(void) {
 	return packSize && !B.rom;
 }
 
+// After a state is loaded: where the pack's clock is (bsRun's loop goes round for ever on any other
+// state) and every bool, the page buffer in use among them, which the two are indexed by. Whether the
+// pack is mask ROM is the pack's (stateLoad keeps it).
+void bsLoaded(void) {
+	if (B.state > BS_IDLE) {
+		B.state = BS_TOP;
+	}
+	static bool* const flags[] = { &B.writable, &B.compatibleVppLow, &B.compatibleWriteFailed, &B.compatibleEraseFailed,
+		&B.compatibleEraseSuspended, &B.compatibleReady, &B.globalPage, &B.globalPageReady, &B.globalPageAvailable,
+		&B.globalQueueFull, &B.globalSleeping, &B.globalFailed, &B.globalSuspended, &B.globalReady };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+	for (int id = 0; id < 64; ++id) {
+		struct BsBlock* b = &B.blocks[id];
+		bool* const bits[] = { &b->locked, &b->erasing, &b->statusVppLow, &b->statusQueueFull, &b->statusAborted,
+			&b->statusFailed, &b->statusLocked, &b->statusReady };
+		for (size_t i = 0; i < sizeof(bits) / sizeof(bits[0]); ++i) {
+			stateBool(bits[i]);
+		}
+	}
+	for (int i = 0; i < 4; ++i) {
+		stateBool(&B.queue[i].valid);
+	}
+}
+
 // --- The MCC ---
+
+static void mccRegistersLoaded(struct MccRegisters* r) {
+	r->psramMapping &= 3;
+	bool* const flags[] = { &r->mapping, &r->psramEnableLo, &r->psramEnableHi, &r->romEnableLo, &r->romEnableHi, &r->exEnableLo,
+		&r->exEnableHi, &r->exMapping, &r->internallyWritable, &r->externallyWritable };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+}
+
+// After a state is loaded: the registers' bools, in use and written, and the PSRAM's place (two bits,
+// as $05 and $06 write it).
+void mccLoaded(void) {
+	stateBool(&mcc.irqFlag);
+	stateBool(&mcc.irqEnable);
+	mccRegistersLoaded(&mcc.r);
+	mccRegistersLoaded(&mcc.w);
+}
 
 static void mccCommit(void) {
 	mcc.r = mcc.w;

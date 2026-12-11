@@ -179,6 +179,7 @@ struct Smp {
 extern struct Smp smp;
 
 void smpPower(bool reset);
+void smpLoaded(void);
 // Runs the SMP until its clock is past the CPU's.
 void smpRun(void);
 // The clock the SMP runs up to.
@@ -457,6 +458,10 @@ struct Cpu {
 extern struct Cpu cpu;
 
 void cpuPower(bool reset);
+// After a state is loaded (each part's Loaded function is the same, for its part: what it indexes by,
+// shifts by or loops to brought into range, and its bools made 0 or 1).
+void cpuLoaded(void);
+void w65816Loaded(struct W65816* r);
 void cpuMap(void);
 // One instruction, an interrupt's entry, or one cycle of a waiting or stopped CPU.
 void cpuMain(void);
@@ -1289,6 +1294,7 @@ extern struct Cx4 cx4;
 
 void cx4Load(const u8* firmware);
 void cx4Power(void);
+void cx4Loaded(void);
 void cx4Run(void);
 u8 cx4ReadIO(u32 address, u8 data);
 void cx4WriteIO(u32 address, u8 data);
@@ -1522,6 +1528,8 @@ void mccWriteMCU(u32 address, u8 data);
 u8* mccPsram(u32* size);
 void bsLoad(const u8* data, size_t size);
 void bsPower(void);
+void bsLoaded(void);
+void mccLoaded(void);
 void bsRun(void);
 // The Satellaview base unit's receiver, there with the BS-X cartridge.
 struct Satellaview {
@@ -1596,6 +1604,7 @@ struct Icd {
 extern struct Icd icd;
 
 void icdPower(bool reset);
+void icdLoaded(void);
 void icdRun(void);
 u8 icdRead(u32 address, u8 data);
 void icdWrite(u32 address, u8 data);

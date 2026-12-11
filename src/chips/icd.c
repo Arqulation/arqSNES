@@ -27,6 +27,20 @@ static void setDivider(u8 select) {
 	threadFrequency(&I.th, I.clockFrequency);
 }
 
+// After a state is loaded, with the host's oscillator (stateLoad keeps it): the Game Boy's clock and
+// step are the one of the four dividers the state's clock is, as setDivider sets them, or the control
+// port's.
+void icdLoaded(void) {
+	static const u8 dividers[4] = { 4, 5, 7, 9 };
+	for (int n = 0; n < 4; ++n) {
+		if (I.clockFrequency == oscillator() / dividers[n]) {
+			threadFrequency(&I.th, I.clockFrequency);
+			return;
+		}
+	}
+	setDivider(I.r6003);
+}
+
 void icdPower(bool reset) {
 	(void) reset;
 	I.th.clock = 0;

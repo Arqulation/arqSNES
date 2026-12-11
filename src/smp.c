@@ -63,6 +63,30 @@ void smpPower(bool reset) {
 	smp.state = 256;
 }
 
+// After a state is loaded: the wait states (two bits each, the tables of four the cycles take their
+// clocks from) and the one a cycle under way waits (smp.pend, which it takes its timers' clocks by
+// when it comes back), each timer's count of clocks within its period, its stage 1 level (a bit)
+// and its 4-bit counter, and every bool.
+void smpLoaded(void) {
+	smp.externalWaitStates &= 3;
+	smp.internalWaitStates &= 3;
+	smp.pend &= 3;
+	static const u8 periods[3] = { 128, 128, 16 };
+	for (int n = 0; n < 3; ++n) {
+		struct SmpTimer* timer = &smp.timer[n];
+		timer->stage0 %= periods[n];
+		timer->stage1 &= 1;
+		timer->stage3 &= 15;
+		stateBool(&timer->line);
+		stateBool(&timer->enable);
+	}
+	static bool* const flags[] = { &smp.c, &smp.z, &smp.i, &smp.h, &smp.b, &smp.p, &smp.v, &smp.n, &smp.wait, &smp.stop,
+		&smp.timersDisable, &smp.ramWritable, &smp.ramDisable, &smp.timersEnable, &smp.iplromEnable };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+}
+
 static u8 getP(void) {
 	return smp.c << 0 | smp.z << 1 | smp.i << 2 | smp.h << 3 | smp.b << 4 | smp.p << 5 | smp.v << 6 | smp.n << 7;
 }

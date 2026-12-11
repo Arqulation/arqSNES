@@ -588,6 +588,10 @@ static u32 sharpWeekday(u32 year, u32 month, u32 day) {
 	u32 y = 1000, m = 1;
 	u32 sum = 0;
 	year = year > 1000 ? year : 1000;
+	// Every 400 years are 146097 days, whole weeks: the year within them gives the same day. Its digits
+	// give at most 2599, but a state can give any year, which the loop below would count to a year at
+	// a time.
+	year = 1000 + (year - 1000) % 400;
 	month = month < 1 ? 1 : month > 12 ? 12 : month;
 	day = day < 1 ? 1 : day > 31 ? 31 : day;
 	while (y < year) {

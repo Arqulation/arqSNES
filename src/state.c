@@ -244,13 +244,21 @@ bool stateLoad(const void* data, size_t size) {
 		}
 	}
 
-	// What comes from the cartridge and the console's clocks, which a state can't change: whether the
-	// machine is PAL, the DSP's, the SPC7110's and its clock's steps (a divisor, and their loops'
-	// step), and the NEC DSP's chip and clock.
-	bool pal = sys.pal;
-	const u64 dspStep = dsp.th.scalar, spc7110Step = spc7110.th.scalar, rtcStep = epsonRtc.th.scalar, necStep = necdsp.th.scalar;
-	const u32 necFrequency = necdsp.frequency;
-	const bool uPD96050 = necdsp.uPD96050;
+	// What comes from the cartridge, the console's crystals and the options, which a state can't
+	// change: whether the machine is PAL and its two crystals' frequencies, every part's clock step
+	// (a divisor, and their loops' step: at 0 they never stop), the NEC DSP's chip and clock, the
+	// Super Game Boy's oscillator and whether a memory pack is mask ROM. The Game Boy's own step is
+	// the divider's the state has (icdLoaded).
+	struct Thread* const threads[] = { &cpu.th, &smp.th, &dsp.th, &ppu.th, &necdsp.th, &sa1.th, &gsu.th, &cx4.th,
+		&spc7110.th, &epsonRtc.th, &sharpRtc.th, &st018.th, &bsmemory.th, &icd.th, &competition.th, &msu1.th };
+	enum { THREADS = sizeof(threads) / sizeof(threads[0]) };
+	u64 steps[THREADS];
+	for (int n = 0; n < THREADS; ++n) {
+		steps[n] = threads[n]->scalar;
+	}
+	const struct System host = sys;
+	const u32 necFrequency = necdsp.frequency, icdFrequency = icd.frequency;
+	const bool uPD96050 = necdsp.uPD96050, packRom = bsmemory.rom;
 
 	const u8* in = (const u8*) data + sizeof(header);
 	GET(sys);
@@ -287,18 +295,26 @@ bool stateLoad(const void* data, size_t size) {
 	GET(competition);
 	GET(pirate);
 	GET(satellaview);
+	// The host's again, before the extra part, whose size depends on whether the pack is mask ROM.
+	for (int n = 0; n < THREADS; ++n) {
+		threads[n]->scalar = steps[n];
+	}
+	sys.pal = host.pal;
+	sys.cpuFrequency = host.cpuFrequency;
+	sys.apuFrequency = host.apuFrequency;
+	stateBool(&sys.frameEvent);
+	necdsp.frequency = necFrequency;
+	necdsp.uPD96050 = uPD96050;
+	icd.frequency = icdFrequency;
+	bsmemory.rom = packRom;
 	copyPart(cart.ram, in, cart.ramSize);
 	in += cart.ramSize;
 	in = getExtra(in);
 	if (cart.msu1) {
 		msu1Reopen();
 	}
-	dsp.th.scalar = dspStep;
-	spc7110.th.scalar = spc7110Step;
-	epsonRtc.th.scalar = rtcStep;
-	necdsp.th.scalar = necStep;
-	necdsp.frequency = necFrequency;
-	necdsp.uPD96050 = uPD96050;
+	cpuLoaded();
+	smpLoaded();
 	dspLoaded();
 	necdspLoaded();
 	smpClocksMoved();
@@ -306,6 +322,18 @@ bool stateLoad(const void* data, size_t size) {
 	gsuLoaded();
 	if (cart.sa1) {
 		sa1Loaded();
+	}
+	if (cart.cx4) {
+		cx4Loaded();
+	}
+	if (cart.mcc) {
+		mccLoaded();
+	}
+	if (bsRunning()) {
+		bsLoaded();
+	}
+	if (cart.icd) {
+		icdLoaded();
 	}
 	if (cart.sdd1) {
 		sdd1Loaded();
@@ -320,7 +348,6 @@ bool stateLoad(const void* data, size_t size) {
 		st018Loaded();
 	}
 
-	sys.pal = pal;
 	if (ppu.drawnTo > CANVAS_WIDTH * CANVAS_HEIGHT) {
 		ppu.drawnTo = 0;
 	}

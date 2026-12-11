@@ -28,13 +28,16 @@ enum {
 	FIRST_LABEL = 16,
 };
 
-#define FR cx4.stack[cx4.depth - 1]
+// The stack's places are taken within its four frames (an instruction goes at most three calls deep),
+// as a state that stopped inside a call has its depth and its frames, which a state from elsewhere
+// can make anything.
+#define FR cx4.stack[(cx4.depth - 1) & 3]
 
 // The arguments are worked out in the caller's frame, before the new one is pushed.
 #define CALL_(sub, n, va) \
 	do { \
 		u32 argA = (va); \
-		struct Cx4Frame* frame = &cx4.stack[cx4.depth++]; \
+		struct Cx4Frame* frame = &cx4.stack[cx4.depth++ & 3]; \
 		frame->ret = (n); \
 		frame->a = argA; \
 		cx4.state = (sub); \
@@ -45,7 +48,7 @@ enum {
 #define CALL(sub, va) CALL_X(sub, FIRST_LABEL + __COUNTER__, va)
 #define RETURN() \
 	do { \
-		cx4.state = cx4.stack[--cx4.depth].ret; \
+		cx4.state = cx4.stack[--cx4.depth & 3].ret; \
 		goto dispatch; \
 	} while (0)
 #define STEP(clocks) CALL(SUB_STEP, (clocks))
@@ -617,12 +620,13 @@ dispatch:
 		}
 		cx4.io.cache.preload = 0;
 		cx4.io.cache.address[cx4.io.cache.page] = FR.a;
+		// FR.b is below 256 but in a frame a state brought, which can be anything.
 		for (FR.b = 0; FR.b < 256; ++FR.b) {
 			STEP(waitFor(FR.a));
-			cx4.programRAM[cx4.io.cache.page][FR.b] = (cx4.programRAM[cx4.io.cache.page][FR.b] & 0xff00) | read(FR.a);
+			cx4.programRAM[cx4.io.cache.page][FR.b & 0xff] = (cx4.programRAM[cx4.io.cache.page][FR.b & 0xff] & 0xff00) | read(FR.a);
 			FR.a = (FR.a + 1) & 0xffffff;
 			STEP(waitFor(FR.a));
-			cx4.programRAM[cx4.io.cache.page][FR.b] = (cx4.programRAM[cx4.io.cache.page][FR.b] & 0x00ff) | read(FR.a) << 8;
+			cx4.programRAM[cx4.io.cache.page][FR.b & 0xff] = (cx4.programRAM[cx4.io.cache.page][FR.b & 0xff] & 0x00ff) | read(FR.a) << 8;
 			FR.a = (FR.a + 1) & 0xffffff;
 		}
 		cx4.io.cache.enable = 0;
@@ -983,6 +987,21 @@ void cx4Load(const u8* firmware) {
 	memset(&cx4, 0, sizeof(cx4));
 	for (u32 n = 0; n < 1024; ++n) {
 		dataROM[n] = firmware[n * 3] | firmware[n * 3 + 1] << 8 | firmware[n * 3 + 2] << 16;
+	}
+}
+
+// After a state is loaded: the wait states (3 bits each, as $7f50 writes them) and every bool, the
+// cache's page among them, which its two pages are indexed by. Where it stopped and the calls it
+// was in are kept within its stack where they are used (FR, CALL_ and RETURN).
+void cx4Loaded(void) {
+	cx4.io.waitRom &= 7;
+	cx4.io.waitRam &= 7;
+	static bool* const flags[] = { &cx4.result, &cx4.r.n, &cx4.r.z, &cx4.r.c, &cx4.r.v, &cx4.r.i, &cx4.io.lock, &cx4.io.halt, &cx4.io.irq,
+		&cx4.io.rom, &cx4.io.suspendEnable, &cx4.io.cache.enable, &cx4.io.cache.page, &cx4.io.cache.preload,
+		&cx4.io.cache.lock[0], &cx4.io.cache.lock[1], &cx4.io.dma.enable, &cx4.io.bus.enable, &cx4.io.bus.reading,
+		&cx4.io.bus.writing };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
 	}
 }
 

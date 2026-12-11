@@ -2000,6 +2000,75 @@ void cpuMain(void) {
 	cpu.status.interruptPending = 0;
 }
 
+// After a state is loaded: a 65816's flags, as a byte of 0 or 1 each (the S-CPU's and the SA-1's).
+void w65816Loaded(struct W65816* r) {
+	bool* const flags[] = { &r->c, &r->zf, &r->i, &r->df, &r->xf, &r->m, &r->vf, &r->n, &r->e, &r->irq, &r->wai, &r->stp };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+}
+
+// The counters as counterTickScanline keeps them: a frame of one region's lines or one more, a line
+// of 1360, 1364 or 1368 clocks, the line within the frame, and the clock within the line, which
+// every step moves on by an even count and fastCatch brings back within it. stepExact ends a line
+// only at its end exactly, so one odd or past it would run on for billions of clocks.
+static void counterLoaded(struct Counter* counter) {
+	stateBool(&counter->interlace);
+	stateBool(&counter->field);
+	u32 const v = counter->vperiod;
+	if (v != 262 && v != 263 && v != 312 && v != 313) {
+		counter->vperiod = sys.pal ? 312 : 262;
+	}
+	if (counter->vcounter >= counter->vperiod) {
+		counter->vcounter = 0;
+	}
+	u32 const h = counter->hperiod;
+	if (h != 1360 && h != 1364 && h != 1368) {
+		counter->hperiod = 1364;
+	}
+	if (counter->hcounter >= counter->hperiod || (counter->hcounter & 1)) {
+		counter->hcounter = 0;
+	}
+}
+
+// After a state is loaded: the S-CPU's flags, the counters, the WRAM port's address (17 bits, which
+// the DMA to it indexes WRAM by), the ROM's access time (6 or 8 clocks: at 0, a DMA's alignment
+// divides by it), the multiplication's 8 steps and the division's 16 left at most, each channel's
+// transfer mode (3 bits, HDMA's table of lengths), and every bool. Fast mode picks its table of
+// access times for the ROM's at each frame's start (cpuFrameStart).
+void cpuLoaded(void) {
+	w65816Loaded(&cpu.r);
+	counterLoaded(&cpu.counter);
+	cpu.io.wramAddress &= 0x1ffff;
+	if (cpu.io.romSpeed != 6 && cpu.io.romSpeed != 8) {
+		cpu.io.romSpeed = 8;
+	}
+	if (cpu.alu.mpyctr > 8) {
+		cpu.alu.mpyctr = 8;
+	}
+	if (cpu.alu.divctr > 16) {
+		cpu.alu.divctr = 16;
+	}
+	static bool* const flags[] = { &cpu.status.irqLock, &cpu.status.hdmaSetupTriggered, &cpu.status.hdmaTriggered, &cpu.status.nmiValid,
+		&cpu.status.nmiLine, &cpu.status.nmiTransition, &cpu.status.nmiPending, &cpu.status.nmiHold, &cpu.status.irqValid,
+		&cpu.status.irqLine, &cpu.status.irqTransition, &cpu.status.irqPending, &cpu.status.irqHold, &cpu.status.resetPending,
+		&cpu.status.interruptPending, &cpu.status.dmaActive, &cpu.status.dmaPending, &cpu.status.hdmaPending, &cpu.status.hdmaMode,
+		&cpu.status.cpuLatch, &cpu.status.autoJoypadLatch, &cpu.io.hirqEnable, &cpu.io.virqEnable, &cpu.io.irqEnable,
+		&cpu.io.nmiEnable, &cpu.io.autoJoypadPoll };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+	for (int n = 0; n < 8; ++n) {
+		struct DmaChannel* channel = &cpu.channels[n];
+		channel->transferMode &= 7;
+		bool* const bits[] = { &channel->dmaEnable, &channel->hdmaEnable, &channel->fixedTransfer, &channel->reverseTransfer,
+			&channel->unused, &channel->indirect, &channel->direction, &channel->hdmaCompleted, &channel->hdmaDoTransfer };
+		for (size_t i = 0; i < sizeof(bits) / sizeof(bits[0]); ++i) {
+			stateBool(bits[i]);
+		}
+	}
+}
+
 void cpuPower(bool reset) {
 	fastWaitsInit();
 	w65816Power();
