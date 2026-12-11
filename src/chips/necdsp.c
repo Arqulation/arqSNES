@@ -446,6 +446,23 @@ void necdspWriteRAM(u32 address, u8 data) {
 	*word = hi ? (*word & 0x00ff) | data << 8 : (*word & 0xff00) | data;
 }
 
+// After a state is loaded: which chip it is and its clock are the cartridge's (kept by stateLoad), and
+// its pointers are kept to that chip's widths: the program counter into the program ROM, the
+// stack pointer into the stack, RP into the data ROM and DP into the data RAM. The flags are bools.
+void necdspLoaded(void) {
+	necdsp.pc &= PC_MASK;
+	necdsp.sp &= 15;
+	necdsp.rp &= RP_MASK;
+	necdsp.dp &= DP_MASK;
+	struct NecDspStatus* sr = &necdsp.sr;
+	bool* const flags[] = { &necdsp.siack, &necdsp.soack, &sr->p0, &sr->p1, &sr->ei, &sr->sic, &sr->soc, &sr->drc, &sr->dma, &sr->drs,
+		&sr->usf0, &sr->usf1, &sr->rqm, &necdsp.flagA.ov0, &necdsp.flagA.ov1, &necdsp.flagA.z, &necdsp.flagA.c, &necdsp.flagA.s0,
+		&necdsp.flagA.s1, &necdsp.flagB.ov0, &necdsp.flagB.ov1, &necdsp.flagB.z, &necdsp.flagB.c, &necdsp.flagB.s0, &necdsp.flagB.s1 };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+}
+
 void necdspPower(void) {
 	struct Thread th = necdsp.th;
 	bool uPD96050 = necdsp.uPD96050;

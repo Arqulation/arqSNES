@@ -208,6 +208,12 @@ static void dcuLoadAddress(void) {
 }
 
 static void dcuBeginTransfer(void) {
+	// Mode 3 is none, and starts nothing, as spc7110Run has it before the wait; a table entry read
+	// during the wait (a write to $4804) can make it 3, and 8 bits a pixel would take the decoder's
+	// contexts past their 15.
+	if (spc7110.dcuMode == 3) {
+		return;
+	}
 	decompressorInitialize(spc7110.dcuMode, spc7110.dcuAddress);
 	decode();
 	u16 seek = spc7110.r480b & 2 ? spc7110.r4805 | spc7110.r4806 << 8 : 0;
@@ -600,7 +606,44 @@ static void mcuPages(void) {
 	busFastMap(spc7110ReadMCU, mcuPage);
 }
 
+// After a state is loaded: where the chip stopped is one of its four places, and the decompressor's
+// fields what decode and dcuRead index by or loop on are kept to theirs. Each context's state is one
+// of the 53 (evolution's index) and its swap a bit; the bits a pixel are 1, 2 or 4, or 0 before the
+// first decompression, when no tile is ready; the place in the tile within its 8, 16 or 32 bytes;
+// and, once it has decoded, the bits left in the byte (1 to 8) and the range, which renormalizing
+// doubles up to 128 or more (at 0 it would double for ever). The clock step is the console's, kept
+// by stateLoad.
 void spc7110Loaded(void) {
+	struct Spc7110Decompressor* d = &spc7110.dcu;
+	if (spc7110.state > 3) {
+		spc7110.state = 0;
+	}
+	stateBool(&spc7110.dcuPending);
+	stateBool(&spc7110.mulPending);
+	stateBool(&spc7110.divPending);
+	spc7110.dcuMode &= 3;
+	spc7110.dcuAddress &= 0x7fffff;
+	for (int set = 0; set < 5; ++set) {
+		for (int i = 0; i < 15; ++i) {
+			if (d->context[set][i].prediction >= sizeof(evolution) / sizeof(evolution[0])) {
+				d->context[set][i].prediction = 0;
+			}
+			d->context[set][i].swap &= 1;
+		}
+	}
+	if (d->bpp != 1 && d->bpp != 2 && d->bpp != 4) {
+		d->bpp = 0;
+		spc7110.r480c &= 0x7f;
+	}
+	spc7110.dcuOffset = d->bpp ? spc7110.dcuOffset & (8 * d->bpp - 1) : 0;
+	if (d->bpp) {
+		if (d->bits < 1 || d->bits > 8) {
+			d->bits = 8;
+		}
+		if (d->range < 128 || d->range > 256) {
+			d->range = 256;
+		}
+	}
 	mcuPages();
 }
 

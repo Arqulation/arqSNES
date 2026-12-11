@@ -53,6 +53,13 @@ static void layout(u32 sizes[23]) {
 	sizes[22] = sizeof(satellaview);
 }
 
+// A part the cartridge may not have: none is no memory and no bytes, which memcpy isn't given.
+static void copyPart(void* to, const void* from, size_t size) {
+	if (size) {
+		memcpy(to, from, size);
+	}
+}
+
 // What a BS-X cartridge adds: its PSRAM, and a flash pack's contents. Then the Sufami Turbo
 // cartridges' save RAM, and the Super Game Boy's Game Boy.
 static u32 extraSize(void) {
@@ -75,11 +82,11 @@ static u8* putExtra(u8* out) {
 		out += size;
 	}
 	data = bsData(&size);
-	memcpy(out, data, size);
+	copyPart(out, data, size);
 	out += size;
 	for (int slot = 0; slot < 2; slot++) {
 		data = sufamiRam(slot, &size);
-		memcpy(out, data, size);
+		copyPart(out, data, size);
 		out += size;
 	}
 	if (sgbStateSize()) {
@@ -99,11 +106,11 @@ static const u8* getExtra(const u8* in) {
 		in += size;
 	}
 	data = bsData(&size);
-	memcpy(data, in, size);
+	copyPart(data, in, size);
 	in += size;
 	for (int slot = 0; slot < 2; slot++) {
 		data = sufamiRam(slot, &size);
-		memcpy(data, in, size);
+		copyPart(data, in, size);
 		in += size;
 	}
 	in += sgbStateSize();
@@ -163,7 +170,7 @@ bool stateSave(void* data, size_t size) {
 	PUT(competition);
 	PUT(pirate);
 	PUT(satellaview);
-	memcpy(out, cart.ram, cart.ramSize);
+	copyPart(out, cart.ram, cart.ramSize);
 	out += cart.ramSize;
 	out = putExtra(out);
 	memcpy(out, ppuCanvas, ppu.drawnTo * sizeof(u32));
@@ -237,8 +244,13 @@ bool stateLoad(const void* data, size_t size) {
 		}
 	}
 
-	// Whether the machine is PAL comes from the cartridge, which a state can't change.
+	// What comes from the cartridge and the console's clocks, which a state can't change: whether the
+	// machine is PAL, the DSP's, the SPC7110's and its clock's steps (a divisor, and their loops'
+	// step), and the NEC DSP's chip and clock.
 	bool pal = sys.pal;
+	const u64 dspStep = dsp.th.scalar, spc7110Step = spc7110.th.scalar, rtcStep = epsonRtc.th.scalar, necStep = necdsp.th.scalar;
+	const u32 necFrequency = necdsp.frequency;
+	const bool uPD96050 = necdsp.uPD96050;
 
 	const u8* in = (const u8*) data + sizeof(header);
 	GET(sys);
@@ -275,13 +287,20 @@ bool stateLoad(const void* data, size_t size) {
 	GET(competition);
 	GET(pirate);
 	GET(satellaview);
-	memcpy(cart.ram, in, cart.ramSize);
+	copyPart(cart.ram, in, cart.ramSize);
 	in += cart.ramSize;
 	in = getExtra(in);
 	if (cart.msu1) {
 		msu1Reopen();
 	}
+	dsp.th.scalar = dspStep;
+	spc7110.th.scalar = spc7110Step;
+	epsonRtc.th.scalar = rtcStep;
+	necdsp.th.scalar = necStep;
+	necdsp.frequency = necFrequency;
+	necdsp.uPD96050 = uPD96050;
 	dspLoaded();
+	necdspLoaded();
 	smpClocksMoved();
 	ppuLoaded();
 	gsuLoaded();
@@ -293,6 +312,9 @@ bool stateLoad(const void* data, size_t size) {
 	}
 	if (cart.spc7110) {
 		spc7110Loaded();
+	}
+	if (cart.epsonRtc) {
+		epsonRtcLoaded();
 	}
 	if (cart.st018) {
 		st018Loaded();

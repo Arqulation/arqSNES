@@ -950,6 +950,16 @@ bool stateSave(void* data, size_t size);
 // False if the state is another build's, another game's, or cut short, or if the Super Game Boy's
 // Game Boy refuses its part; the machine is then left as it was.
 bool stateLoad(const void* data, size_t size);
+// A state comes from a file, or from another console over netplay, so what a chip indexes by,
+// shifts by or loops to is brought into its range after one is loaded (the chips' Loaded
+// functions), in ways that change nothing in a state the machine saved. A bool is read as its byte:
+// anything but 0 is true.
+static inline void stateBool(bool* b) {
+	u8 byte;
+	memcpy(&byte, b, 1);
+	byte = byte != 0;
+	memcpy(b, &byte, 1);
+}
 
 // --- NEC uPD7725 / uPD96050 (DSP-1 to DSP-4, ST010, ST011) ---
 
@@ -983,6 +993,7 @@ extern struct NecDsp necdsp;
 extern struct NecDspFirmware necdspFirmware;
 
 void necdspPower(void);
+void necdspLoaded(void);
 void necdspRun(void);
 u8 necdspRead(u32 address, u8 data);
 void necdspWrite(u32 address, u8 data);
@@ -1385,6 +1396,7 @@ extern struct SharpRtc sharpRtc;
 
 void epsonRtcLoad(void);
 void epsonRtcPower(void);
+void epsonRtcLoaded(void);
 void epsonRtcRun(void);
 u8 epsonRtcRead(u32 address, u8 data);
 void epsonRtcWrite(u32 address, u8 data);

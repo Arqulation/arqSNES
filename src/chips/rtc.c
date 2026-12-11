@@ -425,6 +425,22 @@ void epsonRtcLoad(void) {
 	E.batteryfailure = 1;
 }
 
+// After a state is loaded (the SPC7110's board has this clock): the month's digits are 4 bits and 1,
+// as the chip's writes keep them, for epsonTickDay's table of 32, the place in the registers and the
+// clock count are kept to theirs, and the flags are bools. Its clock step is the console's, kept by
+// stateLoad.
+void epsonRtcLoaded(void) {
+	E.monthlo &= 15;
+	E.monthhi &= 1;
+	E.offset &= 15;
+	E.clocks &= 0x1fffff;
+	bool* const flags[] = { &E.ready, &E.holdtick, &E.batteryfailure, &E.resync, &E.meridian, &E.dayram, &E.hold, &E.calendar,
+		&E.irqflag, &E.roundseconds, &E.irqmask, &E.irqduty, &E.pause, &E.stop, &E.atime, &E.test };
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+		stateBool(flags[i]);
+	}
+}
+
 void epsonRtcPower(void) {
 	threadFrequency(&E.th, 32768 * 64);
 	E.clocks = 0;

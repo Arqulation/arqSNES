@@ -815,7 +815,45 @@ void dspMarkAll(void) {
 	markPages(dspEchoPages, dsp.echo.page << 8, dsp.echo.delay ? dsp.echo.delay * 2048 : 4);
 }
 
+// After a state is loaded: each field kept to the width the DSP keeps it in. The phase and the
+// counter, which counterPoll divides and offsets, the noise rate (counterRate's index), the echo's
+// history place (its index), delay and length; each voice's place in its ring of 12 samples, its
+// BRR block, pitch, envelope, envelope mode and key-on delay, and its number, which its registers
+// and its volume are indexed by. The DSP's clock step is the console's, kept by stateLoad.
 void dspLoaded(void) {
+	dsp.phase &= 31;
+	dsp.clock.counter &= 0x7fff;
+	stateBool(&dsp.clock.sample);
+	stateBool(&dsp.mainvol.reset);
+	stateBool(&dsp.mainvol.mute);
+	stateBool(&dsp.echo.readonly);
+	stateBool(&dsp.echo._readonly);
+	dsp.echo.delay &= 15;
+	dsp.echo._length &= 15 << 11;
+	dsp.echo._historyOffset &= 7;
+	dsp.noise.frequency &= 31;
+	dsp.noise.lfsr &= 0x7fff;
+	dsp.latch.pitch &= 0x7fff;
+	for (int n = 0; n < 8; ++n) {
+		struct DspVoice* v = &dsp.voice[n];
+		v->index = n << 4;
+		v->pitch &= 0x3fff;
+		bool* const flags[] = { &v->keyon, &v->keyoff, &v->modulate, &v->noise, &v->echo, &v->end, &v->_keylatch, &v->_keyon,
+			&v->_keyoff, &v->_modulate, &v->_noise, &v->_echo, &v->_end, &v->_looped };
+		for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+			stateBool(flags[i]);
+		}
+		if (v->bufferOffset >= 12) {
+			v->bufferOffset = 0;
+		}
+		if (v->gaussianOffset > 0x7fff) {
+			v->gaussianOffset = 0x7fff;
+		}
+		v->brrOffset &= 15;
+		v->keyonDelay &= 7;
+		v->envelopeMode &= 3;
+		v->envelope &= 0x7ff;
+	}
 	dspPagesStale = true;
 }
 
