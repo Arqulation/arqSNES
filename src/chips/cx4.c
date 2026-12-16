@@ -5,6 +5,8 @@
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
 #include "../snes.h"
 
+#include <math.h>
+
 // The Cx4: a Hitachi HG51B with two pages of instruction cache it fills from the cartridge, a DMA
 // unit, a data ROM (its firmware) and 3 KiB of data RAM the S-CPU sees too.
 //
@@ -980,6 +982,56 @@ u8 cx4ReadDataRamCPU(u32 address, u8 data) {
 
 void cx4WriteDataRamCPU(u32 address, u8 data) {
 	writeDataRam(address, data);
+}
+
+// The data ROM holds six tables of 24-bit fractions, each the exact value cut down (never rounded
+// up) to its last bit: 256 reciprocals 0x800000 / n (n = 0 reads 0xffffff); 256 square roots of n
+// in 4.20 fixed point; then 128 entries each of sin(n * pi / 256) in 0.24, asin(n / 128) / pi in
+// 0.24, tan(n * pi / 256) in 8.16 and cos(n * pi / 256) in 0.24 (cos 0 reads 0xffffff). That is
+// every one of the 1024 words of the chip's ROM, so it is made here, not read from a file. The
+// fractions of the trigonometric values all lie at least 0.0007 from a whole number except where
+// they are whole (0, and tan(pi / 4)), so the small nudge before cutting them down gives the same
+// words with any C library's sin, asin and tan; cart.c checks the result's CRC all the same.
+static u32 isqrt(u64 x) {
+	u64 root = 0;
+	for (u64 bit = (u64) 1 << 62; bit; bit >>= 2) {
+		if (x >= root + bit) {
+			x -= root + bit;
+			root = root >> 1 | bit;
+		} else {
+			root >>= 1;
+		}
+	}
+	return (u32) root;
+}
+
+static u32 fraction(double value, double scale) {
+	double cut = floor(value * scale + 1e-5);
+	return cut >= 0xffffff ? 0xffffff : (u32) cut;
+}
+
+void cx4DataRom(u8* firmware) {
+	const double pi = 3.14159265358979323846;
+	for (u32 n = 0; n < 1024; ++n) {
+		u32 i = n & 0xff, j = n & 0x7f;
+		u32 word;
+		if (n < 256) {
+			word = i ? 0x800000 / i : 0xffffff;
+		} else if (n < 512) {
+			word = isqrt((u64) i << 40);
+		} else if (n < 640) {
+			word = fraction(sin(j * pi / 256), 16777216.0);
+		} else if (n < 768) {
+			word = fraction(asin(j / 128.0) / pi, 16777216.0);
+		} else if (n < 896) {
+			word = fraction(tan(j * pi / 256), 65536.0);
+		} else {
+			word = fraction(cos(j * pi / 256), 16777216.0);
+		}
+		firmware[n * 3] = (u8) word;
+		firmware[n * 3 + 1] = (u8) (word >> 8);
+		firmware[n * 3 + 2] = (u8) (word >> 16);
+	}
 }
 
 // The data ROM: 1024 words of three bytes, low byte first.

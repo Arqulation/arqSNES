@@ -1294,6 +1294,7 @@ struct Cx4 {
 };
 extern struct Cx4 cx4;
 
+void cx4DataRom(u8* firmware);
 void cx4Load(const u8* firmware);
 void cx4Power(void);
 void cx4Loaded(void);

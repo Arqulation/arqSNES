@@ -23,10 +23,11 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
 
 - Cartridges on plain boards (LoROM, HiROM and their extended forms, with or without save RAM), and
   on boards with an NEC DSP (DSP-1 to DSP-4, ST010, ST011), an SA-1, a Super FX, an S-DD1, an OBC1,
-  a Cx4, an SPC7110 or an ST018, and with the Epson or Sharp real-time clock. Games with a DSP, a Cx4
-  or the ST018 need its firmware (`dsp1.rom`, `dsp1b.rom`, `st010.rom`, `cx4.rom`, `st018.rom` and
-  so on, or the `.program.rom` and `.data.rom` halves) in the system folder, unless the dump carries
-  it.
+  a Cx4, an SPC7110 or an ST018, and with the Epson or Sharp real-time clock. Games with a DSP or the
+  ST018 need its firmware (`dsp1.rom`, `dsp1b.rom`, `st010.rom`, `st018.rom` and so on, or the
+  `.program.rom` and `.data.rom` halves) in the system folder, unless the dump carries it. The Cx4
+  needs no file: its data ROM is tables of reciprocals, square roots and trigonometry, which the core
+  works out.
 - BS-X memory packs (`.bs`, with `BS-X.bin`), in the BS-X cartridge with its receiver, and on their
   own boards.
 - Sufami Turbo cartridges (`.st`, with `STBIOS.bin`).

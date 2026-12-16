@@ -68,7 +68,8 @@ Phase 3: the board database is generated from ares's (`tools/boards.py`). Chips 
   instruction cache, the pixel cache) keep their arguments and locals in a frame stack;
 - the S-DD1 (decompression as DMA reads) and the OBC1;
 - the Cx4, an HG51B whose clock steps, cache fills, page changes and DMA are subroutines of one state
-  machine, with its data ROM from `cx4.rom` or the end of the dump;
+  machine, with its data ROM worked out from the tables it holds (cx4DataRom), or from the end of the
+  dump;
 - the SPC7110 (decompression, data port, ALU and memory controller; its waits before a result are
   stop points), with a 7 MiB dump's expansion ROM;
 - the ST018, ares's ARM7TDMI in ARM state, with a stop point at each clock step (every memory access

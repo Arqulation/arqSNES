@@ -529,14 +529,20 @@ static bool loadNecdspFirmware(const char* name, u32 programWords, u32 dataWords
 	return true;
 }
 
-// The Cx4's data ROM, 3 KiB, from the end of the dump or the frontend's "cx4.rom" or "cx4.data.rom".
+// The Cx4's data ROM, 3 KiB: from the end of the dump if it carries it, else made by cx4DataRom. Only
+// if a C library's trigonometry ever made other words than the chip's (its CRC is 0xb6e76a6a) is the
+// frontend's "cx4.rom" or "cx4.data.rom" needed.
 static bool loadCx4Firmware(void) {
 	static u8 buffer[0xc00];
 	if (firmwareSize == sizeof(buffer)) {
 		memcpy(buffer, rom + romSize, sizeof(buffer));
-	} else if (!cartFirmware("cx4.rom", buffer, sizeof(buffer)) && !cartFirmware("cx4.data.rom", buffer, sizeof(buffer))) {
-		snprintf(cart.missing, sizeof(cart.missing), "cx4.rom");
-		return false;
+	} else {
+		cx4DataRom(buffer);
+		if (arqCrc32(buffer, sizeof(buffer)) != 0xb6e76a6a && !cartFirmware("cx4.rom", buffer, sizeof(buffer)) &&
+		    !cartFirmware("cx4.data.rom", buffer, sizeof(buffer))) {
+			snprintf(cart.missing, sizeof(cart.missing), "cx4.rom");
+			return false;
+		}
 	}
 	cx4Load(buffer);
 	return true;
