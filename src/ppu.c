@@ -1249,7 +1249,13 @@ void ppuCanvasDirty(const u32* at) {
 	canvasKept[(at - ppuCanvas) / CANVAS_WIDTH] = 0;
 }
 
+// Whether this field's picture has been given out: as vblank starts (systemFrameAtVblank), at line 240,
+// or as the last line starts (systemFrameAtTop). Not kept in states: a state is taken where a frame
+// ended, at line 225 or later in its field, and a frame then waits only with framePending (ppuLoaded).
+static bool frameGiven;
+
 static void frameOut(void) {
+	frameGiven = true;
 	// The next frame starts on a black canvas, so lines it doesn't draw stay black.
 	fastPpuFence();
 	videoFrame(ppuCanvas);
@@ -1265,10 +1271,30 @@ static void frameOut(void) {
 	systemFrameEvent();
 }
 
+// Low Latency (systemFrameAtVblank): the S-CPU ended the frame as it started vblank's line (scanline), and
+// has finished its instruction. The PPU is brought up to it, which begins the line and gives the frame
+// out (lineStart) unless the CPU is less than a step past the line's start: at the same time the PPU's
+// clock is a step past the CPU's (system.c), so it waits there. Then the line is begun anyway, at the
+// same place in the PPU's time as the next sync would begin it. If every clock drops as it does
+// (systemFrameEvent), the CPU's drops with them: by no more than the line's start, which it is past.
+void ppuVblankStart(void) {
+	if (!frameGiven && ppu.th.clock < cpu.th.clock) {
+		ppuRun();
+	}
+	if (frameGiven || VCOUNTER != ppu.state.vdisp || ppu.counter.hcounter != 0) {
+		return;
+	}
+	u64 const was = cpu.th.clock, to = ppu.th.clock > was ? ppu.th.clock : was;
+	cpu.th.clock = to;
+	ppuRun();
+	cpu.th.clock -= to - was;
+}
+
 static void stopLoaded(void);
 
 void ppuLoaded(void) {
 	stopLoaded();
+	frameGiven = VCOUNTER >= 225 && !ppu.framePending;
 	memset(canvasKept, 0, sizeof(canvasKept));
 #if !defined(ARQ_SNES_DOT)
 	moreSpritesReady = false;
@@ -1986,6 +2012,7 @@ static void lineStart(void) {
 	}
 	ppu.blankFrom = BLANK_NONE;
 	if (VCOUNTER == 0) {
+		frameGiven = false;
 		ppu.state.interlace = ppu.io.interlace;
 		ppu.state.overscan = ppu.io.overscan;
 		ppu.obj.io.timeOver = false;
@@ -2000,9 +2027,12 @@ static void lineStart(void) {
 	windowScanline();
 	dacScanline();
 
-	if (VCOUNTER == 240) {
-		ppu.framePending = systemFrameAtTop;
-		if (!systemFrameAtTop) {
+	// The frame goes out as vblank starts with Low Latency, else at line 240 (or, waiting there, as the
+	// last line starts); at 240 too if vblank started before Low Latency was turned on. One given out
+	// already isn't again, after Low Latency is turned off or a state from it is loaded.
+	if (!frameGiven && ((systemFrameAtVblank && VCOUNTER == ppu.state.vdisp) || VCOUNTER == 240)) {
+		ppu.framePending = systemFrameAtTop && !systemFrameAtVblank;
+		if (!ppu.framePending) {
 			frameOut();
 		}
 	}
@@ -4404,6 +4434,7 @@ void ppuPower(bool reset) {
 	ppu.resume = 0;
 	ppu.drawnTo = 0;
 	ppu.framePending = false;
+	frameGiven = false;
 	ppu.blankFrom = BLANK_NONE;
 
 	memset(ppuCanvas, 0, sizeof(ppuCanvas));

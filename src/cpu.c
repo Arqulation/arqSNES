@@ -158,6 +158,11 @@ static void scanline(void) {
 	// Even if nothing made them talk, the processors are brought together once a line.
 	syncSmp();
 	syncPpu();
+	// Low Latency: the frame ends as vblank's line starts, before the NMI and the pad read; the PPU gives
+	// it out once the instruction is done (systemRunFrame).
+	if (systemFrameAtVblank && cpu.counter.vcounter == ppu.state.vdisp) {
+		sys.frameEvent = true;
+	}
 	cartSync();
 
 	if (cpu.counter.vcounter == 0) {

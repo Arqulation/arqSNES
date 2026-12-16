@@ -1254,6 +1254,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_snes_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_snes_low_latency", "Low Latency", NULL,
+		"Ends each frame as the console starts vblank rather than up to 36 lines later, so most games show "
+		"a press one frame sooner. Netplay players should all set it the same. In Fast mode it costs some speed.",
+		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_snes_rumble", "Rumble", NULL,
 		"Pad rumble for homebrew that uses it; no SNES pad had rumble.",
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
@@ -1321,7 +1325,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "system_performance", "System: Performance", "Fast mode's threads, frame skipping and the SA-1 recompiler." },
 	{ "video", "Video", "The renderer, HD Mode 7 and widescreen, the picture's shape, edges and colors, and the TV filter." },
 	{ "audio", "Audio", "The sound chip's interpolation, each voice's volume and the cartridge's own sound." },
-	{ "input", "Input", "What's in each port, turbo, the D-pad and rumble." },
+	{ "input", "Input", "What's in each port, turbo, the D-pad, latency and rumble." },
 	{ "input_guns", "Input: Light Guns and Mice",
 		"How the Super Scope and Justifiers aim, and the SNES Mouse's speed. The mouse moves with the mouse, "
 		"the right stick (R and L for its buttons) or a drag on the touchscreen, where a tap clicks. Shown "
@@ -2153,6 +2157,7 @@ static void readOptions(void) {
 	dspMsu1Volume = volumeOption("arq_snes_volume_msu1", "msu1");
 	dspListenUpdate();
 	allowOpposing = optionIs(environment, "arq_snes_opposing", "On");
+	systemFrameAtVblank = optionIs(environment, "arq_snes_low_latency", "On");
 	bool leftStick = !optionIs(environment, "arq_snes_left_stick_dpad", "Off");
 	if (leftStick != leftStickDpad) {
 		leftStickDpad = leftStick;

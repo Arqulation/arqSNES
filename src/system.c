@@ -17,6 +17,7 @@ bool systemSoundThread;
 bool systemSoundLate;
 bool systemPictureThread;
 bool systemFrameAtTop;
+bool systemFrameAtVblank;
 u8 systemCpuClock = 4, systemGsuClock = 4, systemSa1Clock = 4;
 
 // ares's generator (PCG), on its low-entropy setting, or ares's no-entropy setting: everything
@@ -283,6 +284,9 @@ void systemRunFrame(void) {
 		while (!sys.frameEvent) {
 			cpuMain();
 		}
+	}
+	if (systemFrameAtVblank) {
+		ppuVblankStart();
 	}
 	// The sound so far; the thread may go on into the next frame by up to half a frame's sound.
 	u64 late = systemSoundLate ? cpu.th.scalar * (u64) (sys.cpuFrequency / 120) : 0;

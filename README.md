@@ -110,6 +110,7 @@ with Layer Selection or Channel Selection on.
 | | Right Stick Turbo | On, Off |
 | | Allow Opposing Directions | Off, On |
 | | Left Stick as D-Pad | On, Off |
+| | Low Latency | Off, On |
 | | Port 1 Device, Port 2 Device (where the frontend has no controller menu) | SNES Controller, SNES Mouse, Super Multitap, NTT Data Keypad, Twin Tap, None; Super Scope, Justifier, Two Justifiers in port 2 |
 | | Rumble (homebrew) | Off, On |
 | Light Guns and Mouse | Light Gun Aim | Right stick (moves), Right stick (points), Light gun, Mouse |
@@ -143,6 +144,17 @@ picture goes to the frontend with no copy through the CPU. HD Mode 7, Widescreen
 and crosshairs are still drawn on the CPU and their picture uploaded; Balanced and Exact draw on the CPU
 as before. The compiled GPU programs are kept in `arqSNES/cache` in the system folder, so a game
 started again doesn't compile them again.
+
+Low Latency ends each frame RetroArch is given as the console starts vblank, right after the last line
+is drawn, instead of at line 240 (Exact and Balanced) or the frame's last line (Fast). A game reads the
+pad at the start of vblank, so the press RetroArch gives with a frame is read at once and what the
+game does with it is in the picture that frame ends with: one frame sooner in most games (not in those
+that draw 239 lines, whose vblank starts at line 240 anyway). The game runs the same, its pictures and
+sound only given out sooner; where an instruction or DMA runs on past a frame's end, as a game loading
+in the dark may, the frames can be cut at other fields than with it off. Fast mode's picture thread has
+no vblank left to finish a frame in, which costs it some speed: about 5% in most games on a Pi 5, 17%
+in an SA-1 game. Run-ahead and rewind work as
+before, and states load with it on or off; netplay players should all set it the same.
 
 Layer Selection and Channel Selection, at the end of Video and Audio, hide parts of the picture or
 switch off sound channels, to see or hear one on its own: for ripping graphics or music, or a closer

@@ -119,6 +119,12 @@ void systemSoundFlush(void);
 // A frame ends as its last line starts rather than at line 240, so a render thread finishes the picture
 // during vblank. Where a frame ends changes nothing the game sees.
 extern bool systemFrameAtTop;
+// Low Latency: a frame ends as vblank starts (line 225, or 240 with overscan), right after the last line
+// is drawn and before the NMI and the automatic pad read, so the pad read at the frame's start has the
+// input given with it, and the frame given out at its end shows what the game did with it. The picture
+// and sound are the same, given out up to 36 lines sooner (Fast mode ends a frame at its last line),
+// unless an instruction or DMA runs on past where a frame ends, which then ends at another field.
+extern bool systemFrameAtVblank;
 // The CPU, Super FX and SA-1 Clock options: each chip's clock in quarters of its own (4 = 100%), taken
 // up as a frame starts. The S-CPU's instructions take 4/quarters of their time; its DMA, and the rest of
 // the machine, keep theirs.
@@ -945,6 +951,7 @@ u64 ppuVramDmaUntil(void);
 void ppuVramDma(const u8* data, const u8* high, u32 count);
 // Runs the PPU until its clock is past the CPU's.
 void ppuRun(void);
+void ppuVblankStart(void);
 void ppuLatchCounters(void);
 // The frontend's: the canvas of the frame just finished.
 void videoFrame(const u32* canvas);
