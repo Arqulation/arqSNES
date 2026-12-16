@@ -1257,7 +1257,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_snes_low_latency", "Low Latency", NULL,
 		"Ends each frame as the console starts vblank rather than up to 36 lines later, so most games show "
 		"a press one frame sooner. Netplay players should all set it the same. In Fast mode it costs some speed.",
-		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
+		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
 	{ "arq_snes_rumble", "Rumble", NULL,
 		"Pad rumble for homebrew that uses it; no SNES pad had rumble.",
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
@@ -2157,7 +2157,7 @@ static void readOptions(void) {
 	dspMsu1Volume = volumeOption("arq_snes_volume_msu1", "msu1");
 	dspListenUpdate();
 	allowOpposing = optionIs(environment, "arq_snes_opposing", "On");
-	systemFrameAtVblank = optionIs(environment, "arq_snes_low_latency", "On");
+	systemFrameAtVblank = !optionIs(environment, "arq_snes_low_latency", "Off");
 	bool leftStick = !optionIs(environment, "arq_snes_left_stick_dpad", "Off");
 	if (leftStick != leftStickDpad) {
 		leftStickDpad = leftStick;

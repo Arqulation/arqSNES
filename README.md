@@ -110,7 +110,7 @@ with Layer Selection or Channel Selection on.
 | | Right Stick Turbo | On, Off |
 | | Allow Opposing Directions | Off, On |
 | | Left Stick as D-Pad | On, Off |
-| | Low Latency | Off, On |
+| | Low Latency | On, Off |
 | | Port 1 Device, Port 2 Device (where the frontend has no controller menu) | SNES Controller, SNES Mouse, Super Multitap, NTT Data Keypad, Twin Tap, None; Super Scope, Justifier, Two Justifiers in port 2 |
 | | Rumble (homebrew) | Off, On |
 | Light Guns and Mouse | Light Gun Aim | Right stick (moves), Right stick (points), Light gun, Mouse |
@@ -145,7 +145,7 @@ and crosshairs are still drawn on the CPU and their picture uploaded; Balanced a
 as before. The compiled GPU programs are kept in `arqSNES/cache` in the system folder, so a game
 started again doesn't compile them again.
 
-Low Latency ends each frame RetroArch is given as the console starts vblank, right after the last line
+Low Latency, on by default, ends each frame RetroArch is given as the console starts vblank, right after the last line
 is drawn, instead of at line 240 (Exact and Balanced) or the frame's last line (Fast). A game reads the
 pad at the start of vblank, so the press RetroArch gives with a frame is read at once and what the
 game does with it is in the picture that frame ends with: one frame sooner in most games (not in those
