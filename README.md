@@ -137,6 +137,11 @@ The NTSC/PAL Filter is arqNES's: the picture as a TV decoded the console's compo
 signal, three pixels to each of the console's, with its color fringes, blended dithering and blurred
 hi-res. Each line is given twice, the second darkened by the Scanlines option.
 
+Some screens are interlaced: each frame draws every other line of a picture with twice the lines. The lines
+between are kept from the frame shown before, as a TV shows them, in every mode and renderer. The drawn lines
+are shown twice instead when the frame before had none for between them: as interlace starts, just after a
+state from elsewhere is loaded, or with Frame Skip at 1 or 3, which leaves only one half of the lines drawn.
+
 Renderer OpenGL or Vulkan draws Fast mode's lines on the GPU, on the frontend's OpenGL context or
 Vulkan device, with the same picture as the CPU's: the CPU keeps the emulation and records each line's
 registers, and the GPU does the pixels (each BG layer and the sprites, then the screens mixed). The

@@ -27,7 +27,8 @@ struct GpuPpu {
 	int rows;
 	GfxProgram* program;
 	// layers holds each BG layer's pixels (256 columns each) and then the sprites'. The canvas is mixed from it.
-	GfxTexture *lines, *sprites, *vram, *cgram, *cpuRows, *layers, *target;
+	// other is the target gpuPpuKeep changes places with, made when it's first called.
+	GfxTexture *lines, *sprites, *vram, *cgram, *cpuRows, *layers, *target, *other;
 	// What the frame has been given, staged for upload: rows of words, VRAM and CGRAM versions, and the
 	// CPU's rows.
 	uint32_t* lineWords;
@@ -109,7 +110,7 @@ void gpuPpuDestroy(struct GpuPpu* g) {
 	if (!g) {
 		return;
 	}
-	GfxTexture* const textures[] = { g->lines, g->sprites, g->vram, g->cgram, g->cpuRows, g->layers, g->target };
+	GfxTexture* const textures[] = { g->lines, g->sprites, g->vram, g->cgram, g->cpuRows, g->layers, g->target, g->other };
 	for (size_t i = 0; i < sizeof textures / sizeof *textures; ++i) {
 		if (textures[i]) {
 			gfxDestroyTexture(g->device, textures[i]);
@@ -285,6 +286,18 @@ static void draw(GfxDevice* d, GfxProgram* program, const struct GfxState* state
 	gfxConstants(d, at, sizeof at);
 	gfxScissor(d, x, y, 256, rows);
 	gfxDraw(d, 6 * ((y + rows + 1) / 2 - y / 2), 0);
+}
+
+bool gpuPpuKeep(struct GpuPpu* g) {
+	if (!g->other) {
+		g->other = texture(g->device, 256, g->rows, GFX_FORMAT_RG32UI, GFX_TEXTURE_TARGET | GFX_TEXTURE_SAMPLED);
+		if (!g->other) {
+			return false;
+		}
+	}
+	GfxTexture* const kept = g->target;
+	g->target = g->other, g->other = kept;
+	return true;
 }
 
 GfxTexture* gpuPpuDraw(struct GpuPpu* g, unsigned rows) {

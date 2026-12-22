@@ -408,6 +408,44 @@ static bool pictureUnseen;
 // Set when the frame's picture was drawn on the GPU from the canvas (gpu.c), for retro_run to show.
 static bool gpuPicture;
 
+// An interlaced frame draws every other row of its picture: a field, the even rows or the odd ones. A TV
+// still shows the other field's rows from the frame before, so the last picture's field is kept here (its
+// rows as convertRow left them), or on the GPU (gpu.c), and goes between the rows of the next. Only a
+// picture shown counts, as on a TV: what was kept is no part of the machine or its states.
+static u16 fieldRows[OUTPUT_HEIGHT / 2][OUTPUT_WIDTH];
+static bool fieldWide[OUTPUT_HEIGHT / 2];
+static struct {
+	bool given, gpu, field;
+	u32 y, height, frame;
+} lastField;
+
+// Notes the picture given now, and says whether the last was its other field, no more than three frames
+// off (as Frame Skip leaves them, or rewinding gives them backward). It wasn't as interlace starts, after a
+// state from elsewhere is loaded, or when only every other frame is shown, always the same field: then the
+// field drawn is shown on the rows between too.
+static bool fieldFollows(bool gpu, u32 y, u32 height) {
+	bool interlace = ppu.state.interlace, field = ppu.counter.field;
+	s32 since = (s32) (sys.frames - lastField.frame);
+	bool follows = interlace && lastField.given && lastField.gpu == gpu && lastField.field != field && lastField.y == y &&
+	               lastField.height == height && since >= -3 && since <= 3;
+	lastField = (__typeof__(lastField)) { interlace, gpu, field, y, height, sys.frames };
+	return follows;
+}
+
+// The rows between an interlaced frame's in the output. The picture's top row is an even one.
+static void fillFields(bool follows, u32 height) {
+	u32 field = ppu.counter.field;
+	for (u32 row = 0; row < height; row += 2) {
+		u32 drawn = row + field, between = row + !field;
+		const u16* from = follows ? fieldRows[row / 2] : &output[drawn * OUTPUT_WIDTH];
+		bool wide = follows ? fieldWide[row / 2] : rowWide[drawn];
+		memcpy(&output[between * OUTPUT_WIDTH], from, (wide ? OUTPUT_WIDTH : OUTPUT_WIDTH / 2) * sizeof(u16));
+		rowWide[between] = wide;
+		memcpy(fieldRows[row / 2], &output[drawn * OUTPUT_WIDTH], (rowWide[drawn] ? OUTPUT_WIDTH : OUTPUT_WIDTH / 2) * sizeof(u16));
+		fieldWide[row / 2] = rowWide[drawn];
+	}
+}
+
 // The part of the canvas a television shows, as ares crops it without overscan.
 void videoFrame(const u32* canvas) {
 	if (pictureUnseen) {
@@ -445,7 +483,9 @@ void videoFrame(const u32* canvas) {
 	// converted here.
 	gpuPicture = gpuLines() && canvas == ppuCanvas;
 	if (gpuPicture) {
-		outputWidth = gpuCanvasFrame(canvas, CANVAS_WIDTH, x, y, h, hiresBlend, (const uint16_t(*)[32]) channel);
+		bool follows = fieldFollows(true, y, h);
+		outputWidth = gpuCanvasFrame(canvas, CANVAS_WIDTH, x, y, h, interlace ? ppu.counter.field : -1, follows, hiresBlend,
+		                             (const uint16_t(*)[32]) channel);
 		outputHeight = h;
 		framePicture = NULL;
 		framePitch = OUTPUT_WIDTH;
@@ -472,12 +512,19 @@ void videoFrame(const u32* canvas) {
 	}
 	for (u32 row = 0; row < h; ++row) {
 		u32 from = y + row - cropY;
+		if (interlace && ((y + row) & 1) != ppu.counter.field) {
+			continue;
+		}
 		if (move && rowStamp[y + row] == stamp && from < cropHeight) {
 			memcpy(&output[row * OUTPUT_WIDTH], &moved[from * OUTPUT_WIDTH], OUTPUT_WIDTH * sizeof(u16));
 			rowWide[row] = movedWide[from];
 		} else if (!sameCrop || rowStamp[y + row] != stamp) {
 			convertRow(&canvas[(y + row) * CANVAS_WIDTH + x], &output[row * OUTPUT_WIDTH], &rowWide[row]);
 		}
+	}
+	bool follows = fieldFollows(false, y, h);
+	if (interlace) {
+		fillFields(follows, h);
 	}
 	bool wide = false;
 	for (u32 row = 0; row < h; ++row) {
@@ -2311,6 +2358,7 @@ static bool loadFinish(const char* gamePath) {
 	}
 	rtcApplied = false;
 	shown = NULL;
+	lastField.given = false;
 	loaded = true;
 	showOptions();
 	return true;

@@ -2,17 +2,21 @@
 // Turns a frame's canvas rows (gpuppu.c's picture) into the frontend's picture, the same way libretro.c's
 // videoFrame turns them into RGB565. Each pixel's brightness and 15-bit color go through the color table
 // (makeColors, with the brightness scale and Deep Black Boost's gamma). The picture is 512 wide, or 256 for
-// a frame with no hi-res pixels or with Merge, and hi-res pairs are blended as blendRow blends them. The
+// a frame with no hi-res pixels or with Merge, and hi-res pairs are blended as blendRow blends them. The rows
+// between an interlaced frame's come from the frame before, or are the frame's own again (fillFields). The
 // RGB565 color is then output the way a frontend shows an RGB565 picture: as a texture of that format, with
 // each channel as its fraction of 31 or 63.
 
 layout(set = 0, binding = 0) uniform usampler2D canvas;  // RG32UI, 256 pixel pairs a row
 layout(set = 0, binding = 1) uniform usampler2D colors;  // R16UI, 32 x 16: libretro.c's channel[brightness][color]
+layout(set = 0, binding = 2) uniform usampler2D before;  // the last interlaced frame's canvas rows
 layout(push_constant) uniform Show {
 	int top;    // the canvas row the picture starts at
 	int left;   // the picture's first column, in its own columns
 	int wide;   // 512 wide, else 256
 	int blend;  // hi-res pairs: 0 as they are, 1 blended, 2 blended into one (256 wide)
+	int field;  // an interlaced frame's rows: 0 the even ones, 1 the odd ones; or -1, all of them
+	int woven;  // the rows between are before's
 } show;
 layout(location = 0) out vec4 color;
 
@@ -25,7 +29,9 @@ uint rgb565(uint p) {
 }
 
 uint at(int x, int row) {
-	uvec2 pair = texelFetch(canvas, ivec2(x >> 1, row), 0).rg;
+	bool between = show.field >= 0 && (row & 1) != show.field;
+	uvec2 pair = between && show.woven != 0 ? texelFetch(before, ivec2(x >> 1, row), 0).rg
+	                                        : texelFetch(canvas, ivec2(x >> 1, between ? row ^ 1 : row), 0).rg;
 	return rgb565((x & 1) != 0 ? pair.y : pair.x);
 }
 

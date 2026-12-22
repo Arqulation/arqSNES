@@ -40,6 +40,9 @@ void gpuPpuRow(struct GpuPpu* g, unsigned row, const uint32_t* pixels);
 // rows that weren't given. Each texel holds a pair of canvas pixels, so its bytes read as an R32UI texture
 // 512 wide. The texture is the GPU's own and holds the frame until the next draw.
 GfxTexture* gpuPpuDraw(struct GpuPpu* g, unsigned rows);
+// Keeps the texture gpuPpuDraw gave last: the draws after go to another, until the next gpuPpuKeep.
+// Returns false if there's no room for another.
+bool gpuPpuKeep(struct GpuPpu* g);
 // Counts the rows drawn so far with their BG mode's own program and with the any-mode one. The any-mode
 // program draws while a mode's own is being made, and in frames that change mode many times.
 void gpuPpuCounts(struct GpuPpu* g, unsigned long* ownRows, unsigned long* anyRows);

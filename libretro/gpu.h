@@ -22,9 +22,12 @@ void gpuFrameStart(bool lines);
 bool gpuLines(void);
 // Makes the frame's picture from the canvas, h rows from row y at column x. Rows the GPU didn't draw (the
 // S-PPU's) are taken from the canvas, colors come out as libretro.c's table makes them, and hi-res pairs are
-// handled as blend says: 0 leaves them as they are, 1 blends them, 2 merges them into 256 columns. Returns
-// the picture's width, 512, or 256 if it has no hi-res pixels.
-unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsigned y, unsigned h, int blend, const uint16_t colors[16][32]);
+// handled as blend says: 0 leaves them as they are, 1 blends them, 2 merges them into 256 columns. field is
+// an interlaced frame's, which drew only the even rows (0) or the odd ones (1), or -1. The rows between are
+// then the frame's before if it follows that one, or the field's own again. Returns the picture's width,
+// 512, or 256 if it has no hi-res pixels.
+unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsigned y, unsigned h, int field, bool follows, int blend,
+                        const uint16_t colors[16][32]);
 // Puts the part shown (libretro.c's shownPart, in the picture's pixels) into the frontend's picture.
 void gpuCanvasShow(unsigned x, unsigned y, unsigned width, unsigned height);
 // Puts a picture the CPU made (RGB565, pitch in pixels) into the frontend's picture instead.

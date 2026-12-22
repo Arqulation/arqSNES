@@ -30,6 +30,9 @@ static bool colorsReady;
 static GfxTexture* cpuPicture;
 static int cpuPictureWidth, cpuPictureHeight;
 static bool linesOn;
+// The last interlaced frame's rows, for the rows between the next one's, and whether it had hi-res pixels.
+static GfxTexture* fieldBefore;
+static bool fieldBeforeWide;
 // Compiled GPU programs (GL program binaries, Vulkan pipelines) are kept in system/arqSNES/cache, the way
 // arqPSX keeps its own, so a game started again doesn't compile them again.
 static char cacheDir[4096];
@@ -61,7 +64,7 @@ static void stop(void) {
 		}
 		gfxDestroy(device);
 	}
-	device = NULL, lines = NULL, present = NULL, colorTable = NULL, cpuPicture = NULL;
+	device = NULL, lines = NULL, present = NULL, colorTable = NULL, cpuPicture = NULL, fieldBefore = NULL;
 	cpuPictureWidth = cpuPictureHeight = 0;
 	colorsReady = false;
 }
@@ -78,8 +81,8 @@ static void start(GfxDevice* made, const char* error) {
 	lines = gpuPpuCreate(made, CANVAS_HEIGHT, why, sizeof why);
 	present = gfxCreateProgram(made, &(struct GfxProgramInfo) { .vertex = GFX_CODE(ppu_vert),
 	                                                           .fragment = GFX_CODE(present_frag),
-	                                                           .bindings = { GFX_BIND_TEXTURE, GFX_BIND_TEXTURE },
-	                                                           .constantBytes = 16,
+	                                                           .bindings = { GFX_BIND_TEXTURE, GFX_BIND_TEXTURE, GFX_BIND_TEXTURE },
+	                                                           .constantBytes = 24,
 	                                                           .name = "snes present" });
 	colorTable = gfxCreateTexture(made, &(struct GfxTextureInfo) { 32, 16, GFX_FORMAT_R16UI, GFX_TEXTURE_SAMPLED, 1 });
 	if (!lines || !present || !colorTable) {
@@ -214,10 +217,11 @@ static void pictureGiven(GfxTexture* picture) {
 }
 
 // The frame gpuCanvasFrame drew, kept for gpuCanvasShow.
-static GfxTexture* canvasDrawn;
-static int32_t canvasTop, canvasWide, canvasBlend;
+static GfxTexture *canvasDrawn, *canvasBetween;
+static int32_t canvasTop, canvasWide, canvasBlend, canvasField;
 
-unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsigned y, unsigned h, int blend, const uint16_t colors[16][32]) {
+unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsigned y, unsigned h, int field, bool follows, int blend,
+                        const uint16_t colors[16][32]) {
 	canvasDrawn = NULL;
 	if (!device) {
 		return 256;
@@ -226,7 +230,7 @@ unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsi
 	// pixel pair that differs.
 	bool wide = gpuPpuHires(lines);
 	for (unsigned r = y; r < y + h && r < CANVAS_HEIGHT; ++r) {
-		if (gpuPpuGiven(lines, r)) {
+		if (gpuPpuGiven(lines, r) || (field >= 0 && (int) (r & 1) != field)) {
 			continue;
 		}
 		const uint32_t* row = canvas + (size_t) r * width + x;
@@ -235,14 +239,20 @@ unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsi
 			wide = row[2 * n] != row[2 * n + 1];
 		}
 	}
-	wide = wide && blend != 2;
+	bool const fieldWide = wide;
+	canvasBetween = follows ? fieldBefore : NULL;
+	wide = (wide || (canvasBetween && fieldBeforeWide)) && blend != 2;
 	if (!colorsReady || memcmp(colorsSent, colors, sizeof colorsSent)) {
 		memcpy(colorsSent, colors, sizeof colorsSent);
 		gfxUploadTexture(device, colorTable, 0, 0, 32, 16, colorsSent, 0);
 		colorsReady = true;
 	}
 	canvasDrawn = gpuPpuDraw(lines, y + h);
-	canvasTop = (int32_t) y, canvasWide = wide, canvasBlend = blend;
+	canvasTop = (int32_t) y, canvasWide = wide, canvasBlend = blend, canvasField = field;
+	if (field >= 0) {
+		fieldBefore = gpuPpuKeep(lines) ? canvasDrawn : NULL;
+		fieldBeforeWide = fieldWide;
+	}
 	return wide ? 512 : 256;
 }
 
@@ -255,7 +265,8 @@ void gpuCanvasShow(unsigned x, unsigned y, unsigned width, unsigned height) {
 	gfxUse(device, present, &(struct GfxState) { 0 });
 	gfxBindTexture(device, 0, canvasDrawn, (struct GfxSampler) { 0 });
 	gfxBindTexture(device, 1, colorTable, (struct GfxSampler) { 0 });
-	int32_t const show[4] = { canvasTop + (int32_t) y, (int32_t) x, canvasWide, canvasBlend };
+	gfxBindTexture(device, 2, canvasBetween ? canvasBetween : canvasDrawn, (struct GfxSampler) { 0 });
+	int32_t const show[6] = { canvasTop + (int32_t) y, (int32_t) x, canvasWide, canvasBlend, canvasField, canvasBetween != NULL };
 	gfxConstants(device, show, sizeof show);
 	gfxDraw(device, 3, 0);
 	gfxEndPass(device);
