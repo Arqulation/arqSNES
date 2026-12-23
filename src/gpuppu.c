@@ -39,6 +39,9 @@ struct GpuPpu {
 	bool* given;
 	bool* cpu;
 	int vramVersions, cgramVersions;
+	// VRAM changed since the last version was taken: a blank line takes none, so a change while the screen
+	// is blank waits for the next line that shows something.
+	bool vramPending;
 	bool hires;
 	// The most sprites any given line has, so only that many sprites' words are uploaded.
 	uint32_t mostSprites;
@@ -137,6 +140,7 @@ void gpuPpuDestroy(struct GpuPpu* g) {
 void gpuPpuBegin(struct GpuPpu* g) {
 	memset(g->given, 0, (size_t) g->rows * sizeof *g->given);
 	g->vramVersions = g->cgramVersions = 0;
+	g->vramPending = false;
 	g->hires = false;
 	g->mostSprites = 0;
 }
@@ -220,9 +224,13 @@ bool gpuPpuLine(struct GpuPpu* g, unsigned row, const struct FastPpuLine* l, boo
 	if (row >= (unsigned) g->rows) {
 		return false;
 	}
-	int const version = l->blank ? 0 : vramVersion(g, l->vram, vramChanged || !g->vramVersions);
+	g->vramPending |= vramChanged;
+	int const version = l->blank ? 0 : vramVersion(g, l->vram, g->vramPending || !g->vramVersions);
 	if (version < 0) {
 		return false;
+	}
+	if (!l->blank) {
+		g->vramPending = false;
 	}
 	uint32_t* w = g->lineWords + (size_t) row * LINE_WORDS;
 	memset(w, 0, LINE_WORDS * sizeof *w);
