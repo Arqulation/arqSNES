@@ -188,10 +188,16 @@ void gpuFrameStart(bool linesWanted) {
 	if (hw.context_type != RETRO_HW_CONTEXT_VULKAN) {
 		gfxGlForget(device);
 	}
-	gpuPpuBegin(lines);
 	if (linesWanted != linesOn) {
+		gpuPpuBegin(lines);
 		ppuSetGpuSink(linesWanted ? lineToGpu : NULL);
 		linesOn = linesWanted;
+	}
+}
+
+void gpuNextPicture(void) {
+	if (device) {
+		gpuPpuBegin(lines);
 	}
 }
 

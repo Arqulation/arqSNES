@@ -186,14 +186,20 @@ static void convertRow(const u32* from, u16* to, bool* wide) {
 
 // Fast mode's renderer converts each line it draws as it goes, for the last frame's crop, and marks
 // its row with the frame's stamp; videoFrame converts the others from the canvas. A line outside that
-// crop is put in the canvas.
+// crop is put in the canvas, and so is every line while the GPU makes the picture: it draws the lines
+// the GPU turned down (gpuPpuLine, when a frame has more VRAM versions than it keeps), and the GPU
+// takes those rows from the canvas.
 static u32 cropX = 26, cropY = 9, cropHeight = 224;
 static u32 rowStamp[CANVAS_HEIGHT];
 static u32 stamp = 1;
 
 static void lineDrawn(u32* at, const u32* pixels) {
 	u32 row = (u32) (at - ppuCanvas) / CANVAS_WIDTH;
-	if (row - cropY < cropHeight && at == &ppuCanvas[row * CANVAS_WIDTH + cropX]) {
+	bool toCanvas = false;
+#ifdef ARQ_SNES_HW
+	toCanvas = gpuLines();
+#endif
+	if (!toCanvas && row - cropY < cropHeight && at == &ppuCanvas[row * CANVAS_WIDTH + cropX]) {
 		convertRow(pixels, &outputs[stamp & 1][(row - cropY) * OUTPUT_WIDTH], &rowWide[row - cropY]);
 		rowStamp[row] = stamp;
 	} else {
@@ -446,8 +452,17 @@ static void fillFields(bool follows, u32 height) {
 	}
 }
 
-// The part of the canvas a television shows, as ares crops it without overscan.
+static void makePicture(const u32* canvas);
+
 void videoFrame(const u32* canvas) {
+	makePicture(canvas);
+#ifdef ARQ_SNES_HW
+	gpuNextPicture();
+#endif
+}
+
+// The part of the canvas a television shows, as ares crops it without overscan.
+static void makePicture(const u32* canvas) {
 	if (pictureUnseen) {
 		stamp++;
 		return;
@@ -1793,6 +1808,9 @@ void retro_reset(void) {
 	if (loaded) {
 		systemPower(true);
 	}
+#ifdef ARQ_SNES_HW
+	gpuNextPicture();
+#endif
 }
 
 // A memory pack loaded on its own keeps what is written to it in the save folder, as <pack>.flash (the
@@ -1996,7 +2014,11 @@ bool retro_unserialize(const void* data, size_t size) {
 	sinceState = 0;
 	// A state loaded before the first frame has the clocks the files would have set.
 	rtcApplied = true;
-	return loaded && stateLoad(data, size);
+	bool done = loaded && stateLoad(data, size);
+#ifdef ARQ_SNES_HW
+	gpuNextPicture();
+#endif
+	return done;
 }
 
 void retro_cheat_reset(void) {

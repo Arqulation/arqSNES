@@ -18,6 +18,9 @@ bool gpuAsk(retro_environment_t environment, retro_log_printf_t log, bool vulkan
 bool gpuOn(void);
 // Starts a frame. Fast mode's lines go to the GPU, unless lines is false because the CPU makes the picture.
 void gpuFrameStart(bool lines);
+// Forgets the lines given so far: a picture has been made (or skipped), or a state loaded. The lines that
+// follow are the next picture's, which may begin before retro_run returns.
+void gpuNextPicture(void);
 // Whether this frame's lines go to the GPU.
 bool gpuLines(void);
 // Makes the frame's picture from the canvas, h rows from row y at column x. Rows the GPU didn't draw (the
