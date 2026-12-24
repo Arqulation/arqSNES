@@ -276,7 +276,7 @@ void systemRunFrame(void) {
 	}
 	// The MSU-1 looks at the DSP as it plays. The Super Game Boy hands it its sound too, which the thread
 	// mixes as far as it had come when each command was given (apuGameBoyWrite), as on this thread.
-	smpThreaded = smpThreadable = systemFast && systemSoundThread && !cart.msu1 && smpCanThread();
+	smpThreaded = smpThreadable = systemBalanced && systemSoundThread && !cart.msu1 && smpCanThread();
 	sys.frameEvent = false;
 	if (systemFast && !inputGuns) {
 		cpuRunFast();

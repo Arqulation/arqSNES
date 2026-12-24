@@ -1201,9 +1201,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_snes_power_on_ram", "Power-On RAM", NULL,
 		"Work RAM at power-on: all zero (some unlicensed games and prototypes need it), or ares's stripes.",
 		NULL, "system", { { "Cleared", NULL }, { "Patterned", NULL }, { NULL, NULL } }, "Cleared" },
-	{ "arq_snes_threads", "Fast Mode Threads", NULL,
-		"Fast mode's sound and picture on threads of their own. Picture Only keeps sound on the main thread; "
-		"Off keeps both there, for busy devices.",
+	{ "arq_snes_threads", "Threads", NULL,
+		"Sound on a thread of its own in Fast and Balanced, and in Fast the picture too. Picture Only keeps "
+		"sound on the main thread; Off keeps both there, for busy devices.",
 		NULL, "system_performance", { { "All", NULL }, { "Picture Only", NULL }, { "Off", NULL }, { NULL, NULL } }, "All" },
 	{ "arq_snes_frame_skip", "Frame Skip", NULL,
 		"Skips drawing frames to keep up: Auto when sound runs short, or this many after each frame shown. "
@@ -1384,7 +1384,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 // under their names, and RetroArch as entries of their own.
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The core's mode, the console's region, its chips' speeds and its memory at power-on." },
-	{ "system_performance", "System: Performance", "Fast mode's threads, frame skipping and the SA-1 recompiler." },
+	{ "system_performance", "System: Performance", "Threads, frame skipping and the SA-1 recompiler." },
 	{ "video", "Video", "The renderer, HD Mode 7 and widescreen, the picture's shape, edges and colors, and the TV filter." },
 	{ "audio", "Audio", "The sound chip's interpolation, each voice's volume and the cartridge's own sound." },
 	{ "input", "Input", "What's in each port, turbo, the D-pad, latency and rumble." },
@@ -1412,7 +1412,7 @@ static bool showOptions(void) {
 		const char* key;
 		bool show;
 	} shown[] = {
-		{ "arq_snes_threads", !optionIs(environment, "arq_snes_mode", "Balanced") && !optionIs(environment, "arq_snes_mode", "Exact") },
+		{ "arq_snes_threads", !optionIs(environment, "arq_snes_mode", "Exact") },
 		{ "arq_snes_frame_skip", !optionIs(environment, "arq_snes_mode", "Balanced") && !optionIs(environment, "arq_snes_mode", "Exact") },
 		{ "arq_snes_sa1_recompiler", !optionIs(environment, "arq_snes_mode", "Balanced") && !optionIs(environment, "arq_snes_mode", "Exact") },
 		{ "arq_snes_sgb_recompiler", (!loaded || cart.icd) && sgbHasRecompiler() },
@@ -2075,7 +2075,7 @@ static void readOptions(void) {
 		systemFrameAtTop = fast;
 		cpuFastReplan();
 	}
-	// Fast mode's threads: the sound's and the picture's, the picture's only, or none, for devices whose
+	// The threads: the sound's (Fast and Balanced) and the picture's, the picture's only, or none, for devices whose
 	// cores are busy.
 	systemRecompiler = !optionIs(environment, "arq_snes_sa1_recompiler", "Off");
 	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));

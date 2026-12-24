@@ -1236,7 +1236,7 @@ bool smpCanThread(void) {
 	return smp.state == MAIN;
 }
 
-// Fast mode: the SMP and the DSP on a thread of their own, fed in order through a ring of commands from
+// Balanced and Fast: the SMP and the DSP on a thread of their own, fed in order through a ring of commands from
 // the CPU's thread: run up to a clock, then perhaps take a write to a port. It stops at the same clocks
 // as on the CPU's thread, so it does the same.
 enum { APU_RING = 1 << 12 };
