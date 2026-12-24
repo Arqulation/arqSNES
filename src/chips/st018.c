@@ -588,6 +588,7 @@ static void stepClocks(u32 clocks) {
 static struct {
 	bool valid;
 	u32 pc, instructions, steps;
+	u32 visits, hold;  // times back at pc since the mark, and how many it is kept for (loopCheck)
 	u64 clock;
 	u8 regs[LOOP_SIZE];
 	bool cputoarmReady, armtocpuReady, reset, ready, signal;
@@ -599,6 +600,7 @@ static void loopMark(void) {
 	loop.valid = true;
 	loop.pc = S.r[15];
 	loop.instructions = 0;
+	loop.visits = 0;
 	loop.steps = stepCount;
 	loop.clock = S.th.clock;
 	memcpy(loop.regs, (const u8*) &S + LOOP_FROM, LOOP_SIZE);
@@ -636,6 +638,13 @@ static void loopCheck(void) {
 			S.th.clock += turns * turn;
 			S.bridge.timer = S.bridge.timer > down ? S.bridge.timer - (u32) down : 0;
 		}
+	} else if (!loopChanged) {
+		// A turn may come by here more than once, in a routine it calls twice, say, and only every so many
+		// visits are alike: the mark is kept for one visit, then two, and so on to 16.
+		if (++loop.visits < loop.hold && ++loop.instructions <= 256) {
+			return;
+		}
+		loop.hold = loop.hold && loop.hold < 16 ? loop.hold * 2 : 1;
 	}
 	loopMark();
 }
