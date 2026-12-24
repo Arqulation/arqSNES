@@ -315,14 +315,29 @@ static u32 blockGeneration = 1;
 static u32 fetchPage = ~0u;
 static const u8* fetchBytes;
 
+static void romBlocksFind(u32* starts) {
+	for (u32 block = 0; block < 8; ++block) {
+		u32 address = romAddressCPU(block < 4 ? block << 20 : 0x400000 | (block - 4) << 20);
+		starts[block] = (address & 0x400000) && bsPresent() ? ~0u : address;
+	}
+}
+
 static void romPagesCPU(void) {
 	fetchPage = ~0u;
 	blockGeneration++;
 	busFastMap(sa1ReadRomCPU, romPageCPU);
-	for (u32 block = 0; block < 8; ++block) {
-		u32 address = romAddressCPU(block < 4 ? block << 20 : 0x400000 | (block - 4) << 20);
-		romBlocksSA1[block] = (address & 0x400000) && bsPresent() ? ~0u : address;
+	romBlocksFind(romBlocksSA1);
+}
+
+// After a state is loaded: the pages and the blocks stay if the banks are where they were, for run-ahead
+// and rollback, which load a state every frame. Blocks are made from the ROM alone.
+static void romPagesLoaded(void) {
+	u32 starts[8];
+	romBlocksFind(starts);
+	if (memcmp(starts, romBlocksSA1, sizeof(starts))) {
+		romPagesCPU();
 	}
+	fetchPage = ~0u;
 }
 
 // 00-3f,80-bf:8000-ffff comes here as 00-3f:0000-ffff; c0-ff:0000-ffff as it is.
@@ -2176,5 +2191,5 @@ void sa1Loaded(void) {
 		stateBool(flags[i]);
 	}
 	timerRoom = 0;
-	romPagesCPU();
+	romPagesLoaded();
 }

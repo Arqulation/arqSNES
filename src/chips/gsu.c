@@ -26,6 +26,7 @@ enum { SFR_Z = 1, SFR_CY = 2, SFR_S = 3, SFR_OV = 4, SFR_G = 5, SFR_R = 6, SFR_A
 static void gsuJitInvalidate(void);
 static void gsuJitLine(u32 line);
 static void gsuJitDrop(void);
+static void gsuJitLoaded(void);
 
 #define FLAG(bit) (gsu.sfr >> (bit) & 1)
 #define SET_FLAG(bit, value) (gsu.sfr = (gsu.sfr & ~(1 << (bit))) | ((value) ? 1 << (bit) : 0))
@@ -1284,7 +1285,7 @@ void gsuLoaded(void) {
 	for (int n = 0; n < 32; ++n) {
 		stateBool(&gsu.cacheValid[n]);
 	}
-	gsuJitDrop();
+	gsuJitLoaded();
 }
 
 void gsuPower(void) {

@@ -92,15 +92,35 @@ static void gsuJitInvalidate(void) {
 	memset(jitLineSlotCount, 0, sizeof(jitLineSlotCount));
 }
 
+struct JitSlot* gsuJitLastSlot;
+
+// The registers below R14 whose marks (gsu.modified) were set as blocks were made, which then leave them
+// out: nothing clears those marks but power and a state loaded.
+static u32 jitMarked;
+
 // Every block dropped: the state they were made against is gone.
 static void gsuJitDrop(void) {
 	gsuJitInvalidate();
 	jitGen++;
+	jitMarked = 0;
+}
+
+// After a state is loaded. The blocks stay, for run-ahead and rollback, which load one every frame: each
+// is for the clock speed, multiplier and banks it was made with, and is held against the cache's bytes
+// again before it next runs. They go if a mark they leave out isn't set in the state.
+static void gsuJitLoaded(void) {
+	gsuJitInvalidate();
+	gsuJitLastSlot = NULL;
+	for (u32 n = 0; n < 14; ++n) {
+		if ((jitMarked >> n & 1) && !gsu.modified[n]) {
+			gsuJitDrop();
+			break;
+		}
+	}
 }
 
 static struct JitSlot jitSlots[1 << 16];
 static u32 jitSlotCount;
-struct JitSlot* gsuJitLastSlot;
 
 static void gsuJitLine(u32 line) {
 	jitEpoch++;
@@ -357,8 +377,10 @@ static void jitReadR(int d, u32 n, u32 r15) {
 // v into Rn (n < 15), as setR: marked written; R14 starts a ROM buffer read at the instruction's end.
 static void jitWriteR(u32 n, int v) {
 	gsuEmitSt(2, GOFF(r[n]), v);
-	// Below R14 the mark is never cleared, and blocks are dropped on power and state loads.
-	if (n != 14 && !(n < 14 && gsu.modified[n])) {
+	// Below R14 a mark set stays so, until power or a state without it (gsuJitLoaded).
+	if (n < 14 && gsu.modified[n]) {
+		jitMarked |= 1u << n;
+	} else if (n != 14) {
 		gsuEmitStI(1, GOFF(modified[n]), 1);
 	}
 }
@@ -1460,6 +1482,8 @@ static void gsuJitLine(u32 line) {
 static inline void gsuJitPass(void) {
 }
 static void gsuJitDrop(void) {
+}
+static void gsuJitLoaded(void) {
 }
 static bool gsuJitRun(u32 pc, u8 pipe, u64 until) {
 	(void) pc;
