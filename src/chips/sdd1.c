@@ -319,7 +319,7 @@ static u32 armedCount;
 static void armedPagesUpdate(void) {
 	while (armedCount) {
 		u32 page = armedPages[--armedCount];
-		busFastPages[page] = romPageCPU(page << 8);
+		busFastMapPages(sdd1ReadMCU, romPageCPU, page, 1);  // (not over a cheat's)
 	}
 	for (u32 n = 0; n < 8; ++n) {
 		if ((sdd1.r4800 & sdd1.r4801) >> n & 1 && (sdd1.dma[n].address & 0xc00000) == 0xc00000) {

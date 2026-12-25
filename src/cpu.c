@@ -23,6 +23,11 @@ static inline void dmaEdge(void);
 
 // Fast mode's accesses, unless a gun is plugged in: worked out once an instruction.
 static bool fastNow;
+// Balanced mode's reads of plain memory (readPlain), unless a gun is plugged in: worked out once a frame.
+static bool plainReads;
+// The pages it reads from: with an S-DD1 its ROM too, whose fast pages are what its reader gives without a
+// DMA under way.
+static const u8* const* plainPages = busDirectPages;
 // Balanced and Fast: where on this line the next of the counters' events is (0: to be worked out).
 static u32 fastNext;
 static void fastCatch(void);
@@ -702,6 +707,8 @@ void cpuFrameStart(void) {
 	wait.catches = fastCatches;
 	fastPlan();
 	fastWaitChoose();
+	plainReads = systemBalanced && !systemFast && !inputGuns;
+	plainPages = cart.sdd1 ? busFastPages : busDirectPages;
 	wait.unsafe = false;
 	wait.hvbjoy = false;
 	wait.apu = false;
@@ -746,6 +753,26 @@ static inline __attribute__((always_inline)) void idle(void) {
 
 static u8 readSlow(u32 address);
 
+// Balanced mode, without a gun: a read of plain memory that ends before the line's next event, with no
+// DMA, multiplication or division under way, only moves the clock on. readSlow does the same the long
+// way round, and the rest.
+static __attribute__((noinline)) u8 readPlain(u32 address) {
+	u32 at = address & 0x40e000 ? address : 0x7e0000 | (address & 0x1fff);
+	const u8* memory = plainPages[at >> 8];
+	u32 clocks = fastWait[address >> 8];
+	if (!memory || !plainReads || cpu.counter.hcounter + clocks >= fastNext || systemCpuClock != 4 || cpu.status.dmaActive ||
+	    cpu.status.dmaPending || cpu.status.hdmaPending || cpu.alu.mpyctr || cpu.alu.divctr) {
+		return readSlow(address);
+	}
+	cpu.status.irqLock = 0;
+	cpu.status.clockCount = clocks;
+	cpu.counterCpu += clocks;
+	cpu.counter.hcounter += clocks;
+	threadStep(&cpu.th, clocks);
+	R.mar = address;
+	return R.mdr = memory[at & 0xff];
+}
+
 // Fast mode's read of plain memory is made in place; the rest are a call.
 static inline __attribute__((always_inline)) u8 read(u32 address) {
 	address &= 0xffffff;
@@ -756,8 +783,9 @@ static inline __attribute__((always_inline)) u8 read(u32 address) {
 			R.mar = address;
 			return R.mdr = memory[address & 0xff];
 		}
+		return readSlow(address);
 	}
-	return readSlow(address);
+	return readPlain(address);
 }
 
 static __attribute__((noinline)) u8 readSlow(u32 address) {
