@@ -1913,7 +1913,7 @@ void retro_run(void) {
 	bool dupe = false;
 	environment(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe);
 	pictureUnseen = dupe && (!(av & RETRO_AV_ENABLE_VIDEO) || skipThisFrame());
-	ppuSkipPicture = pictureUnseen && systemFast;
+	ppuSkipPicture = pictureUnseen && systemBalanced;
 	// Part of a frame's sound may come with the next while the frontend has plenty left to play.
 	systemSoundLate = (av & RETRO_AV_ENABLE_AUDIO) && soundActive && !soundShort && soundFull > 33 && !netplaySeen && sinceState >= 2;
 	sinceState += sinceState < 2;

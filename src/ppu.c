@@ -3156,6 +3156,54 @@ static inline u16 blendWith(u32 x, u32 y, bool subtract, bool halve) {
 	return ((((diff - borrow) & (borrow - (borrow >> 5))) & 0x7bde) >> 1) & 0x7fff;
 }
 
+// Pixels x to end of a line with color math, from its winners on each screen (0: none, which shows the
+// back color): in steps each made for all the pixels, which the compiler does several of at a time.
+// mathFor is by priority; a sprite's pixels (priorities in sprite) have math only from palette 4 on.
+static void mathRun(u32* restrict line, const u32* restrict above, const u32* restrict below, u32 x, u32 end, const u8 mathFor[32],
+                    u32 sprite, bool shown, u32 fixed, bool blend, bool halve, bool subtract, u32 brightness) {
+	static u32 main[256], other[256], math[256], half[256];
+	u32 const count = end - x;
+	above += x;
+	below += x;
+	line += x * 2;
+	for (u32 i = 0; i < count; ++i) {
+		u32 a = above[i], p = a >> 16;
+		main[i] = shown ? ppu.cgram[a & 0xff] : 0;
+		math[i] = 0u - (u32) (mathFor[p] & (~(sprite >> p) | ((a & 0xff) >= 192)) & 1);
+	}
+	// Half: with the sub screen only where it has a pixel, with the fixed color everywhere.
+	u32 const halves = halve && shown ? ~0u : 0;
+	if (blend) {
+		for (u32 i = 0; i < count; ++i) {
+			u32 b = below[i];
+			other[i] = b >> 16 ? ppu.cgram[b & 0xff] : fixed;
+			half[i] = b >> 16 ? halves : 0;
+		}
+	} else {
+		for (u32 i = 0; i < count; ++i) {
+			other[i] = fixed;
+			half[i] = halves;
+		}
+	}
+	if (subtract) {
+		for (u32 i = 0; i < count; ++i) {
+			u32 whole = blendWith(main[i], other[i], true, false), halved = blendWith(main[i], other[i], true, true);
+			u32 color = (halved & half[i]) | (whole & ~half[i]);
+			color = brightness | (color & math[i]) | (main[i] & ~math[i]);
+			line[i * 2] = color;
+			line[i * 2 + 1] = color;
+		}
+	} else {
+		for (u32 i = 0; i < count; ++i) {
+			u32 whole = blendWith(main[i], other[i], false, false), halved = blendWith(main[i], other[i], false, true);
+			u32 color = (halved & half[i]) | (whole & ~half[i]);
+			color = brightness | (color & math[i]) | (main[i] & ~math[i]);
+			line[i * 2] = color;
+			line[i * 2 + 1] = color;
+		}
+	}
+}
+
 // Balanced mode: a whole line, 256 pixels wide, put together without what the line leaves for a
 // line drawn in parts. A pixel's priority (bits 16 and up) is a layer's alone in each mode, so the
 // winner on a screen is the largest value; false if two layers that are shown share one.
@@ -3165,6 +3213,9 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 	memset(layerOf, 5, sizeof(layerOf));
 	// A background the mode doesn't use, with nothing left to shift out, is left out.
 	bool skip[4];
+	// Whether a pixel's value is 0 where, and only where, no layer has one, and its low byte its color
+	// (mode 7 without direct color, and no background the mode doesn't use).
+	bool plain = !directColorMode();
 	for (u32 n = 0; n < 4; ++n) {
 		skip[n] = !ppu.bg[n].io.aboveEnable && !ppu.bg[n].io.belowEnable;
 		if (!skip[n] && ppu.bg[n].io.mode == BG_INACTIVE) {
@@ -3177,8 +3228,10 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 		if (skip[n]) {
 			continue;
 		}
+		plain &= ppu.bg[n].io.mode != BG_INACTIVE;
 		for (u32 k = 0; k < 2; ++k) {
 			u32 p = ppu.bg[n].io.priority[k];
+			plain &= p != 0;
 			if (p >= 32 || (layerOf[p] != 5 && layerOf[p] != n)) {
 				return false;
 			}
@@ -3190,6 +3243,7 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 		if (p >= 32 || (layerOf[p] != 5 && layerOf[p] != 4)) {
 			return false;
 		}
+		plain &= p != 0;
 		layerOf[p] = 4;
 	}
 	layerOf[0] = 5;
@@ -3207,7 +3261,9 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 	bool lineValid = ppu.dac.lineValid;
 	u32* line = &ppuCanvas[ppu.dac.line];
 	u32 brightness = ppu.io.displayBrightness << 15;
-	if (blank) {
+	if (ppuSkipPicture) {
+		// The frame isn't shown, and the canvas starts over as it ends.
+	} else if (blank) {
 		if (lineValid) {
 			for (u32 x = 0; x < 512; ++x) {
 				line[x] = brightness;
@@ -3235,7 +3291,8 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 		static u32 objValue[256];
 		if (sprites) {
 			for (u32 x = 0; x < 256; ++x) {
-				objValue[x] = (u32) objPriority[x] << 16 | objPalette[x];
+				// (Where there is no sprite, objPalette is what an earlier line left.)
+				objValue[x] = objPriority[x] ? (u32) objPriority[x] << 16 | objPalette[x] : 0;
 			}
 		}
 		static u32 above[256], below[256];
@@ -3304,6 +3361,14 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 			}
 			if (!(mathFor[0] | mathFor[1] | mathFor[2] | mathFor[3] | mathFor[4] | mathFor[5])) {
 				// No color math: the main screen's pixel, or black.
+				if (plain) {
+					for (; x < end; ++x) {
+						u32 color = brightness | (windowAbove ? ppu.cgram[above[x] & 0xff] : 0);
+						line[x * 2] = color;
+						line[x * 2 + 1] = color;
+					}
+					continue;
+				}
 				for (; x < end; ++x) {
 					u32 a = above[x];
 					u32 aboveWinner = layerOf[a >> 16];
@@ -3311,6 +3376,17 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 					line[x * 2] = brightness | color;
 					line[x * 2 + 1] = brightness | color;
 				}
+				continue;
+			}
+			if (plain) {
+				u8 mathOf[32];
+				u32 sprite = 0;
+				for (u32 p = 0; p < 32; ++p) {
+					mathOf[p] = mathFor[layerOf[p]];
+					sprite |= (u32) (layerOf[p] == 4) << p;
+				}
+				mathRun(line, above, below, x, end, mathOf, sprite, windowAbove, fixed, dacBlend, dacHalve, subtract, brightness);
+				x = end;
 				continue;
 			}
 			for (; x < end; ++x) {

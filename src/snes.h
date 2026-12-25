@@ -94,7 +94,7 @@ extern bool systemRecompiler;
 // Fast mode: a line's sprites past the 32 and tiles past the 34 the S-PPU takes are drawn anyway. What
 // the game reads (the range and time over flags) is the same.
 extern bool ppuNoSpriteLimit;
-// Fast mode: the frame isn't drawn (the frontend won't show it). Cleared as the frame ends, so lines
+// Balanced and Fast: the frame isn't drawn (the frontend won't show it). Cleared as the frame ends, so lines
 // past it are drawn.
 extern bool ppuSkipPicture;
 // HD mode 7 (Fast and Balanced modes): mode 7 lines drawn 2 to 8 times finer each way (fastPpuSetHdSink), 0 for none.
