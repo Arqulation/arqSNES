@@ -2313,6 +2313,27 @@ static void bgLineOffsets(void) {
 	}
 }
 
+// A tile's eight pixels, a byte of color each in colors, to out: 0 where the color or its palette entry
+// is, else the entry with base.
+static inline __attribute__((always_inline)) void tilePixels(u32* out, u64 colors, u8 palette, u32 base) {
+	typedef u8 Bytes __attribute__((vector_size(8)));
+	typedef u16 Halves __attribute__((vector_size(16)));
+	typedef u32 Words __attribute__((vector_size(16)));
+	Bytes color, entry;
+	memcpy(&color, &colors, 8);
+	entry = color + palette;
+	entry &= (Bytes) (color != 0);
+	Halves half = __builtin_convertvector(entry, Halves);
+	typedef u16 Quarter __attribute__((vector_size(8)));
+	Quarter four[2];
+	memcpy(four, &half, 16);
+	for (u32 k = 0; k < 2; ++k) {
+		Words word = __builtin_convertvector(four[k], Words);
+		word |= (Words) (word != 0) & base;
+		memcpy(out + k * 4, &word, 16);
+	}
+}
+
 // Balanced mode: a whole line of a tiled background without the mosaic, its pixels only (what the
 // tiles' shift registers and the mosaic are left with isn't kept: no line is drawn in parts).
 // Balanced mode: the tiles of a background's current row of tiles, kept while nothing they come
@@ -2486,12 +2507,15 @@ static void bgLineBalanced(u32 n, bool opt) {
 			bg->mosaic.pixel.palette = color ? palette + color : 0;
 			bg->mosaic.pixel.paletteGroup = group;
 		}
-		if (!colors) {
-			for (u32 i = 0; i < count; ++i) {
-				out[x + i] = 0;
+		u32 base = group << 8 | priority << 16;
+		if (x + 8 <= 256) {
+			// The first tile's may be fewer than eight: the next tile's go over the rest.
+			if (colors) {
+				tilePixels(out + x, colors, palette, base);
+			} else {
+				memset(out + x, 0, 8 * sizeof(u32));
 			}
 		} else {
-			u32 base = group << 8 | priority << 16;
 			for (u32 i = 0; i < count; ++i) {
 				u8 color = colors >> (i * 8);
 				u8 entry = palette + color;
