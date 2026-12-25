@@ -184,7 +184,7 @@ static void convertRow(const u32* from, u16* to, bool* wide) {
 	}
 }
 
-// Fast mode's renderer converts each line it draws as it goes, for the last frame's crop, and marks
+// Fast mode's renderer, and the thread that puts Balanced mode's lines together, convert each line as it goes, for the last frame's crop, and marks
 // its row with the frame's stamp; videoFrame converts the others from the canvas. A line outside that
 // crop is put in the canvas, and so is every line while the GPU makes the picture: it draws the lines
 // the GPU turned down (gpuPpuLine, when a frame has more VRAM versions than it keeps), and the GPU
@@ -202,7 +202,7 @@ static void lineDrawn(u32* at, const u32* pixels) {
 	if (!toCanvas && row - cropY < cropHeight && at == &ppuCanvas[row * CANVAS_WIDTH + cropX]) {
 		convertRow(pixels, &outputs[stamp & 1][(row - cropY) * OUTPUT_WIDTH], &rowWide[row - cropY]);
 		rowStamp[row] = stamp;
-	} else {
+	} else if (pixels != at) {
 		memcpy(at, pixels, 512 * sizeof(u32));
 		ppuCanvasDirty(at);
 	}

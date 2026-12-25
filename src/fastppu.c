@@ -53,7 +53,7 @@ void fastPpuLine(const FastPpuLine* l) {
 // every VRAM and CGRAM write and draws every other line.
 
 enum { RING = 1 << 16, POOL = 1024, THREADS = 2 };
-enum { CMD_VRAM, CMD_CGRAM, CMD_LINE };
+enum { CMD_VRAM, CMD_CGRAM, CMD_LINE, CMD_JOB };
 
 static uint16_t VramCopy[THREADS][32768];
 static uint16_t CgramCopy[THREADS][256];
@@ -68,6 +68,10 @@ static _Alignas(64) uint32_t LinesDone[THREADS];
 static void (*Sink)(uint32_t* at, const uint32_t* pixels);
 static void (*HdSink)(uint32_t* at, const uint32_t* block, unsigned scale, unsigned columns);
 static FastPpuLine Scratch;
+static uint32_t* (*JobDraw)(unsigned slot);
+static uint32_t JobsGiven;
+static _Alignas(64) uint32_t JobsDone;
+static bool JobsOnly;  // started for jobs: one thread
 
 // A line for the sinks: a wide line only as a block, an HD line both ways.
 static void Draw(const FastPpuLine* l, unsigned id) {
@@ -103,6 +107,14 @@ static void* RenderThread(void* arg) {
 				VramCopy[id][(c >> 16) & 0x7FFF] = (uint16_t) c;
 			} else if (kind == CMD_CGRAM) {
 				CgramCopy[id][(c >> 16) & 0xFF] = (uint16_t) c;
+			} else if (kind == CMD_JOB) {
+				if (!id) {
+					uint32_t* const at = JobDraw((unsigned) c & (FAST_PPU_JOBS - 1));
+					if (Sink) {
+						Sink(at, at);
+					}
+					__atomic_store_n(&JobsDone, JobsDone + 1, __ATOMIC_RELEASE);
+				}
 			} else {
 				const uint32_t slot = (uint32_t) c & (POOL - 1);
 
@@ -175,9 +187,9 @@ static void Publish(void) {
 // system call a line to wake them, and they spun waiting. Threads still awake take each line at once.
 enum { WAKE_LINES = 8 };
 
-static void PublishLine(void) {
+static void PublishLine(uint32_t given) {
 	__atomic_store_n(&RingHead, HeadLocal, __ATOMIC_SEQ_CST);
-	if (!(LinesGiven % WAKE_LINES)) {
+	if (!(given % WAKE_LINES)) {
 		WakeIfSleeping();
 	}
 }
@@ -210,8 +222,8 @@ static uint32_t LinesBehind(void) {
 	return most;
 }
 
-static void Start(void) {
-	unsigned wanted = Wanted;
+static void Start(bool jobsOnly) {
+	unsigned wanted = jobsOnly ? 1 : Wanted;
 
 	if (!wanted) {
 		wanted = fastPpuCores() >= 4 ? 2 : 1;
@@ -230,6 +242,7 @@ static void Start(void) {
 		Count = n + 1;
 	}
 	Started = Count > 0;
+	JobsOnly = jobsOnly;
 }
 
 void fastPpuThreads(unsigned count) {
@@ -238,8 +251,11 @@ void fastPpuThreads(unsigned count) {
 }
 
 FastPpuLine* fastPpuNext(bool threaded) {
+	if (threaded && Started && JobsOnly) {
+		fastPpuStop();
+	}
 	if (threaded && !Started) {
-		Start();
+		Start(false);
 	}
 	if (!threaded || !Started) {
 		return &Scratch;
@@ -260,7 +276,32 @@ void fastPpuSubmit(FastPpuLine* l) {
 	}
 
 	Push((uint64_t) CMD_LINE << 56 | (LinesGiven++ & (POOL - 1)));
-	PublishLine();
+	PublishLine(LinesGiven);
+}
+
+int fastPpuJobNext(uint32_t* (*draw)(unsigned slot)) {
+	if (!Started) {
+		JobDraw = draw;
+		Start(true);
+		if (!Started) {
+			return -1;
+		}
+	}
+	if (JobDraw != draw) {
+		fastPpuFence();
+		JobDraw = draw;
+	}
+
+	while (JobsGiven - __atomic_load_n(&JobsDone, __ATOMIC_ACQUIRE) >= FAST_PPU_JOBS) {
+		Publish();
+		sched_yield();
+	}
+	return (int) (JobsGiven & (FAST_PPU_JOBS - 1));
+}
+
+void fastPpuJobSubmit(void) {
+	Push((uint64_t) CMD_JOB << 56 | (JobsGiven++ & (FAST_PPU_JOBS - 1)));
+	PublishLine(JobsGiven);
 }
 
 void fastPpuVram(uint32_t address, uint16_t data) {

@@ -71,13 +71,20 @@ void fastPpuVram(uint32_t address, uint16_t data);
 void fastPpuCgram(uint32_t address, uint16_t data);
 void fastPpuFence(void);
 void fastPpuResync(const uint16_t* vram, const uint16_t* cgram);
+// Lines the S-PPU made in Balanced mode, put together on the first render thread in the order they were
+// given. Next waits for a free place of FAST_PPU_JOBS and gives its number, or -1 with no thread; the
+// thread calls draw with it, which draws the line into the canvas and returns its place there, and the
+// sink is called with that place and the same pixels.
+enum { FAST_PPU_JOBS = 64 };
+int fastPpuJobNext(uint32_t* (*draw)(unsigned slot));
+void fastPpuJobSubmit(void);
 // The thread drawn out and ended; the next line given starts it again.
 void fastPpuStop(void);
 // How many render threads to use: 0 for as many as the cores allow.
 void fastPpuThreads(unsigned count);
 // Called with each line drawn, on the thread that drew it: the canvas place it is for, and its pixels.
 // With a sink, the canvas isn't written: the pixels are in a line of the renderer's own until it
-// returns.
+// returns (or, for a job, in the canvas already).
 void fastPpuSetSink(void (*sink)(uint32_t* at, const uint32_t* pixels));
 bool fastPpuDirect(void);
 // HD mode 7 and widescreen: a line with hdScale gets a second call, with its pixels hdScale times finer
