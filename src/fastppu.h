@@ -78,6 +78,8 @@ void fastPpuResync(const uint16_t* vram, const uint16_t* cgram);
 enum { FAST_PPU_JOBS = 64 };
 int fastPpuJobNext(uint32_t* (*draw)(unsigned slot));
 void fastPpuJobSubmit(void);
+// Waits for the jobs given to be done, if any aren't: before what they look at (VRAM) is written.
+void fastPpuJobsFence(void);
 // The thread drawn out and ended; the next line given starts it again.
 void fastPpuStop(void);
 // How many render threads to use: 0 for as many as the cores allow.

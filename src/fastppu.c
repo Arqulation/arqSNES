@@ -329,6 +329,12 @@ void fastPpuFence(void) {
 	TailSeen = HeadLocal;
 }
 
+void fastPpuJobsFence(void) {
+	if (JobsGiven != __atomic_load_n(&JobsDone, __ATOMIC_ACQUIRE)) {
+		fastPpuFence();
+	}
+}
+
 void fastPpuSetSink(void (*sink)(uint32_t* at, const uint32_t* pixels)) {
 	fastPpuStop();
 	Sink = sink;
