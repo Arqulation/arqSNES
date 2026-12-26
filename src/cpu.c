@@ -695,11 +695,55 @@ static struct {
 	struct SmpPortWrite write;
 } apuHeld;
 // Fast mode: reads of the APU's ports that come close together have the SMP run on this thread, as
-// waiting for the APU's thread takes longer than the little it has to do between them.
+// waiting for the APU's thread takes longer than the little it has to do between them. Balanced: only
+// reads closer still do (32 in four lines). At a few a line the thread keeps on, and is told of the
+// CPU's clock four times a line, so that a read finds it nearly there.
 static struct {
 	u64 last;
+	u64 from;  // Balanced: where the four lines counted began
+	u64 next;  // Balanced: the clock the thread is next told of, or ~0
 	u32 close;
-} apuPace;
+} apuPace = {.next = ~(u64) 0};
+
+static void apuPaceRead(void) {
+	u64 line = (u64) 1364 * cpu.th.scalar, since = cpu.th.clock - apuPace.last;
+	apuPace.last = cpu.th.clock;
+	if (systemFast) {
+		if (since >= line) {
+			apuPace.close = 0;
+			smpThreaded = true;
+		} else if (++apuPace.close == 4) {
+			smpDrain();
+			smpThreaded = false;
+		}
+		return;
+	}
+	if (since >= line || cpu.th.clock - apuPace.from >= 4 * line) {
+		if (since >= line || apuPace.close < 32) {
+			smpThreaded = true;
+		}
+		apuPace.from = cpu.th.clock;
+		apuPace.close = 0;
+	}
+	if (++apuPace.close == 32) {
+		smpDrain();
+		smpThreaded = false;
+	}
+	// A clock set before the clocks were last taken back is too far on, and is set again.
+	if (since < line && apuPace.next - cpu.th.clock > line / 4) {
+		apuPace.next = cpu.th.clock + line / 4;
+	}
+}
+
+static void apuPaceTell(void) {
+	u64 line = (u64) 1364 * cpu.th.scalar;
+	if (!smpThreaded || systemFast || cpu.th.clock - apuPace.last >= 2 * line) {
+		apuPace.next = ~(u64) 0;
+		return;
+	}
+	smpPostNear(cpu.th.clock);
+	apuPace.next = cpu.th.clock + line / 4;
+}
 
 void cpuFrameStart(void) {
 	clockLeft = 0;
@@ -1460,15 +1504,7 @@ static u8 readAPU(u32 address, u8 data) {
 		apuHeld.on = false;
 	}
 	if (smpThreadable) {
-		u64 since = cpu.th.clock - apuPace.last;
-		apuPace.last = cpu.th.clock;
-		if (since >= (u64) 1364 * cpu.th.scalar) {
-			apuPace.close = 0;
-			smpThreaded = true;
-		} else if (++apuPace.close == 4) {
-			smpDrain();
-			smpThreaded = false;
-		}
+		apuPaceRead();
 	}
 	syncSmp();
 	smpDrain();
@@ -1983,6 +2019,9 @@ void cpuRunFast(void) {
 }
 
 void cpuMain(void) {
+	if (cpu.th.clock >= apuPace.next) {
+		apuPaceTell();
+	}
 	fastNow = systemFast && !inputGuns && !cpu.status.dmaPending;
 	if (fastAccess()) {
 		if (cpu.counter.hcounter + fastPendingClocks() >= fastNext) {

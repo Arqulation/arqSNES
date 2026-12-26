@@ -202,6 +202,7 @@ extern u32 apuGameBoyWrite;
 extern bool smpThreadable;
 bool smpCanThread(void);
 void smpPost(u64 clock, bool write, u32 port, u8 data);
+void smpPostNear(u64 clock);
 // As a post does it, on this thread (Balanced and Fast).
 void smpRunToWrite(u64 clock, bool write, u32 port, u8 data);
 // Balanced and Fast: a port as the S-CPU sees it at clock, which a write the SMP made later doesn't

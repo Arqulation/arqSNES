@@ -28,6 +28,7 @@ static const u8 iplrom[64] = {
 u64 smpLimit;
 // smpRunToPortWrite: whether to stop, and what it found (in Fast mode).
 static bool smpStopAtPortWrite;
+static bool smpNearing;  // in smpRunNear
 static struct SmpPortWrite smpPortWrite;
 // Balanced and Fast: each port to the S-CPU before its last write, and that write's clock. The SMP
 // runs whole instructions, so an S-CPU read can find it past a write the S-CPU shouldn't see yet.
@@ -286,6 +287,9 @@ static void writeIO(u16 address, u8 data) {
 		smp.timersEnable = data & 8;
 		smp.externalWaitStates = data >> 4 & 3;
 		smp.internalWaitStates = data >> 6 & 3;
+		if (smpNearing) {
+			smpLimit = 0;
+		}
 		timerSynchronizeStage1(&smp.timer[0]);
 		timerSynchronizeStage1(&smp.timer[1]);
 		timerSynchronizeStage1(&smp.timer[2]);
@@ -1247,6 +1251,7 @@ static struct ApuCommand {
 	u32 gameBoyWrite;
 	bool settle;  // smpPortsSettle, in its place among the commands
 	bool kept;    // smpClocksKept
+	bool near;    // smpRunNear
 } apuRing[APU_RING];
 _Thread_local bool apuOnThread;
 u32 apuGameBoyWrite;
@@ -1315,6 +1320,20 @@ static void smpRunToPortWriteHere(u64 clock) {
 	smpPortWrite.done = smp.th.clock;
 }
 
+// Runs the SMP close to a clock the CPU has come to, but no further than where its longest instruction
+// (12 cycles) ends by then: one that ran past could miss a write of the CPU's not yet known.
+static void smpRunNear(u64 clock) {
+	u32 states = smp.externalWaitStates > smp.internalWaitStates ? smp.externalWaitStates : smp.internalWaitStates;
+	u64 longest = (u64) 12 * cycleWaitStates[states] * smp.th.scalar;
+	if (clock <= longest || smp.th.clock >= clock - longest) {
+		return;
+	}
+	smpLimit = clock - longest;
+	smpNearing = true;
+	smpRun();
+	smpNearing = false;
+}
+
 // A wait in a spin loop, without leaving the core.
 static inline void apuRelax(void) {
 #if defined(__aarch64__) || defined(__arm__)
@@ -1338,10 +1357,14 @@ static void* apuMain(void* unused) {
 				spcWait.lastRead = ~0ull;
 			} else if (c->toPortWrite) {
 				smpRunToPortWriteHere(c->clock);
+			} else if (c->near) {
+				smpRunNear(c->clock);
 			} else {
 				smpRunToWrite(c->clock, c->write, c->port, c->data);
 			}
-			__atomic_store_n(&apuReached, c->clock, __ATOMIC_RELEASE);
+			if (!c->near) {
+				__atomic_store_n(&apuReached, c->clock, __ATOMIC_RELEASE);
+			}
 			tail++;
 			__atomic_store_n(&apuTail, tail, __ATOMIC_RELEASE);
 		}
@@ -1381,6 +1404,12 @@ void smpPost(u64 clock, bool write, u32 port, u8 data) {
 	apuPost((struct ApuCommand) { clock, write, false, (u8) port, data });
 }
 
+void smpPostNear(u64 clock) {
+	if (apuStarted) {
+		apuPost((struct ApuCommand) { .clock = clock, .near = true });
+	}
+}
+
 bool smpRunToPortWrite(u64 clock, struct SmpPortWrite* write) {
 	if (smpThreaded) {
 		apuPost((struct ApuCommand) { clock, false, true, 0, 0 });
@@ -1397,7 +1426,7 @@ static void apuPost(struct ApuCommand command) {
 	static u64 lastRun;
 	if (command.settle || command.kept) {
 		command.clock = lastRun;
-	} else {
+	} else if (!command.near) {
 		lastRun = command.clock;
 	}
 	command.gameBoyWrite = cart.icd ? icd.sound.write : 0;
