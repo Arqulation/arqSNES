@@ -2156,6 +2156,8 @@ static u32 linePixelsSub[4][256];
 static bool lineWide[4];
 // A background whose linePixels bgLineBalanced has left to be drawn.
 static bool lineLeft[4];
+// One whose linePixels are known to be clear.
+static bool lineClear[4];
 
 static inline const u32* lineSub(u32 n) {
 	return lineWide[n] ? linePixelsSub[n] : linePixels[n];
@@ -2544,6 +2546,7 @@ static void bgLineBalanced(u32 n, bool opt) {
 		memcpy(l->optV, lineOptV, sizeof(l->optV));
 	}
 	lineLeft[n] = true;
+	lineClear[n] = false;
 
 	u32 planes = 1u << l->mode;
 	u32 paletteOffset = l->bgMode == 0 ? l->id << 5 : 0;
@@ -2589,8 +2592,10 @@ static void bgLineBalanced(u32 n, bool opt) {
 
 static void bgLineTiles(u32 n, bool fetch, bool opt) {
 	struct Background* bg = &ppu.bg[n];
+	bool clear = lineClear[n];
 	lineWide[n] = false;
 	lineLeft[n] = false;
+	lineClear[n] = false;
 	u32 mode = bg->io.mode;
 	u32 planes = 1u << mode;
 
@@ -2749,7 +2754,10 @@ static void bgLineTiles(u32 n, bool fetch, bool opt) {
 			empty = !(tile->data[0] | tile->data[1] | tile->data[2] | tile->data[3]);
 		}
 		if (empty) {
-			memset(linePixels[n], 0, sizeof(linePixels[n]));
+			if (!clear) {
+				memset(linePixels[n], 0, sizeof(linePixels[n]));
+			}
+			lineClear[n] = true;
 			const struct BgTile* taken = &bg->tiles[(bg->renderingIndex + ((bg->pixelCounter + lastTaken) >> 3)) & 127];
 			bg->mosaic.pixel.priority = taken->priority;
 			bg->mosaic.pixel.palette = 0;
@@ -2891,6 +2899,7 @@ static void bgLineTilesWide(u32 n, bool fetch) {
 	struct Background* bg = &ppu.bg[n];
 	lineWide[n] = true;
 	lineLeft[n] = false;
+	lineClear[n] = false;
 	u32 mode = bg->io.mode;
 	u32 planes = 1u << mode;
 
@@ -3031,6 +3040,7 @@ static void bgLineWideBalanced(u32 n) {
 	struct Background* bg = &ppu.bg[n];
 	lineWide[n] = true;
 	lineLeft[n] = false;
+	lineClear[n] = false;
 	u32 mode = bg->io.mode;
 	u32 planes = 1u << mode;
 	u32 vpixel = VCOUNTER;
@@ -3146,6 +3156,7 @@ static void bgLineMode7(u32 n) {
 	struct Background* bg = &ppu.bg[n];
 	lineWide[n] = false;
 	lineLeft[n] = false;
+	lineClear[n] = false;
 	bgBegin(bg);
 
 	s32 a = (s16) ppu.io.m7a;
@@ -3372,7 +3383,7 @@ static bool composeBalanced(const struct WindowEffect effects[4], const u8* objP
 		skip[n] = !ppu.bg[n].io.aboveEnable && !ppu.bg[n].io.belowEnable;
 		if (!skip[n] && ppu.bg[n].io.mode == BG_INACTIVE) {
 			u32 any = 0;
-			for (u32 x = 0; x < 256; ++x) {
+			for (u32 x = 0; x < 256 && !lineClear[n]; ++x) {
 				any |= linePixels[n][x] | lineSub(n)[x];
 			}
 			skip[n] = !any;
