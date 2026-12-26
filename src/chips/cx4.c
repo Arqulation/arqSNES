@@ -90,14 +90,20 @@ static void writeDataRam(u32 address, u8 data) {
 	}
 }
 
-// 00-3f,80-bf:8000-ffff and c0-ff:0000-ffff.
-static bool isRom(u32 address) {
-	return (address & 0x408000) == 0x008000 || (address & 0xc00000) == 0xc00000;
-}
-
 // 70-77:0000-7fff.
 static bool isRam(u32 address) {
 	return (address & 0xf88000) == 0x700000;
+}
+
+// Not hardware: a Cx4 board reaches 2 MiB of ROM. Some hacks are bigger and keep sprites past that, so
+// the Cx4 gets the rest where cart.c gives it to the S-CPU: banks 40-7f and c0-ff, but for the RAM.
+static bool isLargeRom(u32 address) {
+	return cart.romSize > 0x200000 && (address & 0x400000) && !isRam(address);
+}
+
+// 00-3f,80-bf:8000-ffff and c0-ff:0000-ffff.
+static bool isRom(u32 address) {
+	return (address & 0x408000) == 0x008000 || (address & 0xc00000) == 0xc00000 || isLargeRom(address);
 }
 
 // 00-3f,80-bf:6000-6bff,7000-7bff.
@@ -111,6 +117,9 @@ static bool isIO(u32 address) {
 }
 
 static u8 read(u32 address) {
+	if (isLargeRom(address)) {
+		return readRom((address & 0x7f0000) >> 1 | (address & 0x7fff));
+	}
 	if (isRom(address)) {
 		return readRom(((address & 0x3f0000) >> 1 | (address & 0x7fff)) & 0x1fffff);
 	}
