@@ -16,6 +16,7 @@ static inline u8 romRead(u32 address) {
 
 static u32 mmcAddress(u32 address);
 static const u8* romPageCPU(u32 target);
+static u8 mappedBanks[4];  // $4804-$4807 as the S-CPU's pages were last mapped by them
 static void romPagesCPU(void);
 static void armedPagesUpdate(void);
 
@@ -248,6 +249,7 @@ void sdd1WriteIO(u32 address, u8 data) {
 		u8* bank = n == 0 ? &sdd1.r4804 : n == 1 ? &sdd1.r4805 : n == 2 ? &sdd1.r4806 : &sdd1.r4807;
 		u8 was = *bank;
 		*bank = data & 0x8f;
+		mappedBanks[n] = *bank;
 		// Fast mode: the pages the bank's megabyte of c0-ff is, and for $4805 and $4807's bit 7 those of
 		// 20-3f or a0-bf.
 		if ((was ^ *bank) & 15) {
@@ -332,6 +334,7 @@ static void armedPagesUpdate(void) {
 
 static void romPagesCPU(void) {
 	armedCount = 0;
+	memcpy(mappedBanks, (const u8[4]) { sdd1.r4804, sdd1.r4805, sdd1.r4806, sdd1.r4807 }, 4);
 	busFastMap(sdd1ReadMCU, romPageCPU);
 	armedPagesUpdate();
 }
@@ -381,6 +384,11 @@ void sdd1Power(void) {
 	romPagesCPU();
 }
 
+// The pages stay if the banks are where they were, for run-ahead and rollback, which load a state every frame.
 void sdd1Loaded(void) {
-	romPagesCPU();
+	if (memcmp(mappedBanks, (const u8[4]) { sdd1.r4804, sdd1.r4805, sdd1.r4806, sdd1.r4807 }, 4)) {
+		romPagesCPU();
+	} else {
+		armedPagesUpdate();
+	}
 }
