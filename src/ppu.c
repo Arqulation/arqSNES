@@ -949,6 +949,8 @@ static u16 blend(u32 x, u32 y) {
 // The color math carried from pixel to pixel by the picture put together without the hidden layers.
 static __typeof__(ppu.dac.math) shownMath;
 
+static void rowOnce(u32 row);
+
 static void dacScanline(void) {
 	ppu.dac.lineValid = false;
 
@@ -969,6 +971,7 @@ static void dacScanline(void) {
 		// The border on the left.
 		ppu.dac.line += sys.pal ? 22 : 26;
 		ppu.dac.lineValid = true;
+		rowOnce(ppu.dac.line / CANVAS_WIDTH);
 	}
 
 	// The first hires pixel of a line is transparent.
@@ -1249,6 +1252,16 @@ void ppuCanvasDirty(const u32* at) {
 	canvasKept[(at - ppuCanvas) / CANVAS_WIDTH] = 0;
 }
 
+// A row of the canvas is about to be drawn. One already drawn in this frame waits for the picture's threads,
+// so that the later line stays: the lines under a picture and the next, interlaced one's can share a row.
+static u32 rowDrawn[CANVAS_HEIGHT];
+static void rowOnce(u32 row) {
+	if (rowDrawn[row] == canvasFrame) {
+		fastPpuFence();
+	}
+	rowDrawn[row] = canvasFrame;
+}
+
 // Whether this field's picture has been given out: as vblank starts (systemFrameAtVblank), at line 240,
 // or as the last line starts (systemFrameAtTop). Not kept in states: a state is taken where a frame
 // ended, at line 225 or later in its field, and a frame then waits only with framePending (ppuLoaded).
@@ -1267,6 +1280,10 @@ static void frameOut(void) {
 		}
 	}
 	canvasFrame++;
+	// The line begun, if any, is drawn in the new frame.
+	if (ppu.dac.lineValid) {
+		rowDrawn[ppu.dac.line / CANVAS_WIDTH] = canvasFrame;
+	}
 	ppu.drawnTo = 0;
 	systemFrameEvent();
 }
