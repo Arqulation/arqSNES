@@ -694,30 +694,20 @@ static struct {
 	bool on;
 	struct SmpPortWrite write;
 } apuHeld;
-// Fast mode: reads of the APU's ports that come close together have the SMP run on this thread, as
-// waiting for the APU's thread takes longer than the little it has to do between them. Balanced: only
-// reads closer still do (32 in four lines). At a few a line the thread keeps on, and is told of the
-// CPU's clock four times a line, so that a read finds it nearly there.
+// Reads of the APU's ports that come close together (32 in four lines) have the SMP run on this thread,
+// as waiting for the APU's thread takes longer than the little it has to do between them. At a few a line
+// the thread keeps on, and is told of the CPU's clock four times a line, so that a read finds it nearly
+// there.
 static struct {
 	u64 last;
-	u64 from;  // Balanced: where the four lines counted began
-	u64 next;  // Balanced: the clock the thread is next told of, or ~0
+	u64 from;  // where the four lines counted began
+	u64 next;  // the clock the thread is next told of, or ~0
 	u32 close;
 } apuPace = {.next = ~(u64) 0};
 
 static void apuPaceRead(void) {
 	u64 line = (u64) 1364 * cpu.th.scalar, since = cpu.th.clock - apuPace.last;
 	apuPace.last = cpu.th.clock;
-	if (systemFast) {
-		if (since >= line) {
-			apuPace.close = 0;
-			smpThreaded = true;
-		} else if (++apuPace.close == 4) {
-			smpDrain();
-			smpThreaded = false;
-		}
-		return;
-	}
 	if (since >= line || cpu.th.clock - apuPace.from >= 4 * line) {
 		if (since >= line || apuPace.close < 32) {
 			smpThreaded = true;
@@ -737,7 +727,7 @@ static void apuPaceRead(void) {
 
 static void apuPaceTell(void) {
 	u64 line = (u64) 1364 * cpu.th.scalar;
-	if (!smpThreaded || systemFast || cpu.th.clock - apuPace.last >= 2 * line) {
+	if (!smpThreaded || cpu.th.clock - apuPace.last >= 2 * line) {
 		apuPace.next = ~(u64) 0;
 		return;
 	}
@@ -1843,6 +1833,7 @@ static bool fastSkipOnce(u64 turn, bool hvbjoy, bool apu, u64 apuBack) {
 	if (apu) {
 		// A write run to before is held to: past it, the next read sees it.
 		if (!apuHeld.on) {
+			smpDrain();  // of what apuPaceTell gave it
 			// A port the SMP wrote after the turn read it (as it ran for a later read) reads otherwise
 			// now, or will once the S-CPU's clock reaches the write. With no write in the turn, the SMP
 			// has nothing to do since its last read.
@@ -2002,6 +1993,9 @@ _Static_assert(offsetof(struct W65816, stp) - offsetof(struct W65816, wai) == 1,
 
 void cpuRunFast(void) {
 	while (!sys.frameEvent) {
+		if (cpu.th.clock >= apuPace.next) {
+			apuPaceTell();
+		}
 		u32 starting;
 		u16 halted;
 		memcpy(&starting, &cpu.status.interruptPending, sizeof(starting));
