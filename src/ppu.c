@@ -2361,6 +2361,7 @@ struct BgLine {
 	u32 vramWrites, vpixel, hscroll, vscroll, scrolled;
 	u16 screenAddress, tiledataAddress;
 	u8 id, mode, bgMode, screenSize, priority[2];
+	u16 mosaic;  // its size, or 1 where the mosaic is off
 	bool tileSize, opt;
 	u16 optH[34], optV[34];
 };
@@ -2505,6 +2506,11 @@ static void bgLineDraw(const struct BgLine* l, struct RowCache* cache, u32* out)
 		cache->key = key;
 		cache->valid = true;
 	}
+	for (u32 x = 0; l->mosaic > 1 && x < 256; x += l->mosaic) {
+		for (u32 i = 1; i < l->mosaic && x + i < 256; ++i) {
+			out[x + i] = out[x];
+		}
+	}
 }
 
 // The lines left to draw, drawn: for whatever looks at linePixels on the CPU's thread.
@@ -2518,9 +2524,9 @@ static void bgLinesReady(void) {
 	}
 }
 
-// Balanced mode: a whole line of a tiled background without the mosaic: what it leaves in the PPU for
-// the next line, and what its pixels are drawn from, later (what the tiles' shift registers and the
-// mosaic are left with isn't kept: no line is drawn in parts).
+// Balanced mode: a whole line of a tiled background: what it leaves in the PPU for the next line, and
+// what its pixels are drawn from, later (what the tiles' shift registers and the mosaic are left with
+// isn't kept: no line is drawn in parts).
 static void bgLineBalanced(u32 n, bool opt) {
 	struct Background* bg = &ppu.bg[n];
 	lineWide[n] = false;
@@ -2540,6 +2546,8 @@ static void bgLineBalanced(u32 n, bool opt) {
 	l->priority[0] = bg->io.priority[0];
 	l->priority[1] = bg->io.priority[1];
 	l->tileSize = bg->io.tileSize;
+	// Of no size, it takes the line's first pixel only.
+	l->mosaic = !mosaic ? 1 : ppu.mosaic.size ? ppu.mosaic.size : 256;
 	l->opt = opt;
 	if (opt) {
 		memcpy(l->optH, lineOptH, sizeof(l->optH));
@@ -2572,12 +2580,11 @@ static void bgLineBalanced(u32 n, bool opt) {
 		tile->data[index] = (spread[data & 0xff] | spread[data >> 8] << 1) >> (scrolled * 2);
 	}
 	if (mosaic) {
-		// A mosaic of one takes every pixel; the last one is kept.
-		if (!scrolled) {
-			t = bgTileAt(l, 31, &fine);
-			address = bgTileAddress(l, &t, fine);
-		}
-		u8 color = bgTileColors(planes, address, t.hmirror) >> ((scrolled ? scrolled - 1 : 7) * 8);
+		// The last pixel the mosaic took is kept.
+		u32 at = 255 - 255 % l->mosaic + scrolled;
+		t = bgTileAt(l, at >> 3, &fine);
+		address = bgTileAddress(l, &t, fine);
+		u8 color = bgTileColors(planes, address, t.hmirror) >> ((at & 7) * 8);
 		bg->mosaic.pixel.priority = t.priority;
 		bg->mosaic.pixel.palette = color ? paletteOffset + (t.group << paletteSize) + color : 0;
 		bg->mosaic.pixel.paletteGroup = t.group;
@@ -4337,7 +4344,7 @@ static void renderSpan(u32 start, u32 end) {
 		u32 n = order[i];
 		lined[n] = true;
 		bool shown = ppu.bg[n].io.aboveEnable || ppu.bg[n].io.belowEnable;
-		if (systemBalanced && whole && ppu.bg[n].io.mode <= BG_BPP8 && (!ppu.bg[n].mosaic.enable || ppu.mosaic.size == 1)) {
+		if (systemBalanced && whole && ppu.bg[n].io.mode <= BG_BPP8) {
 			if (shown) {
 				bgLineBalanced(n, opt);
 			}
