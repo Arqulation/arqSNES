@@ -1105,6 +1105,8 @@ void sa1FastLastCycle(void);
 // sa1WatchCPU gives them) or a register: where it did (~0 where it did not).
 u64 sa1RunTo(u64 clock, const u32* watch, u32 count);
 u32 sa1WatchCPU(u32 address);
+u8 sa1StatusCPU(void);
+u64 sa1StatusTurns(u64 first, u64 turn, u64 gap, u64 turns);
 void sa1Run(void);
 u8 sa1ReadIOCPU(u32 address, u8 data);
 void sa1WriteIOCPU(u32 address, u8 data);

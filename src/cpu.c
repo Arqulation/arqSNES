@@ -686,7 +686,22 @@ static struct {
 	bool quiet;   // no event in the turn before the one kept, whose DMA or interrupt it would have had
 	u8 sa1Count;  // the SA-1's I-RAM and BW-RAM bytes the turn read (sa1WatchCPU)
 	u32 sa1Read[2];
+	bool sa1Status;  // it read the SA-1's status ($2300), when, and when it last read that or $2301
+	u64 sa1StatusAt;
+	u64 sa1StatusLast;
+	u8 sa1StatusWas;
 } wait;
+// The same for a loop that reads the SA-1's status, kept apart: other loops wait as if that read were one
+// of what can change.
+static struct {
+	bool valid;
+	u32 pc;
+	u8 regs[WAIT_SIZE];
+	u8 mdr;
+	u64 clock;
+	u32 catches;
+	bool quiet;
+} sa1Wait;
 // A write to the APU's ports the SMP was run past in a skip: reads before it get the ports as they were,
 // and ones before the next instruction started (which no SMP instruction comes before) as they are
 // then, each port's write seen from its clock on.
@@ -747,6 +762,9 @@ void cpuFrameStart(void) {
 	wait.apu = false;
 	wait.apuRead = 0;
 	wait.sa1Count = 0;
+	wait.sa1Status = false;
+	sa1Wait.valid = false;
+	sa1Wait.catches = fastCatches;
 	apuHeld.on = false;
 	apuPace.close = 0;
 	smpPortsSettle();
@@ -833,6 +851,7 @@ static inline __attribute__((always_inline)) u8 read(u32 address) {
 
 static __attribute__((noinline)) u8 readSlow(u32 address) {
 	fastCatchUp();
+	bool sa1Status = false;
 	if (fastAccess()) {
 		// The GSU's status changes only as the GSU stops, which a skip stops at; $4212 and the APU's
 		// ports only where fastSkipTurns keeps them from.
@@ -843,6 +862,10 @@ static __attribute__((noinline)) u8 readSlow(u32 address) {
 		} else if (cart.sa1 && wait.sa1Count < 2 && sa1WatchCPU(address) != ~0u) {
 			// The SA-1's I-RAM and BW-RAM change only as the SA-1 writes them, which a skip stops at.
 			wait.sa1Read[wait.sa1Count++] = sa1WatchCPU(address);
+		} else if (cart.sa1 && (address & 0x40fffe) == 0x2300 && wait.sa1Status == (address & 1)) {
+			// Its status, read once a turn: fastSkipSa1Status brings the SA-1 up to each read it leaves
+			// out, and stops at one that differs. $2301, read with it as a word, is open bus.
+			sa1Status = true;
 		} else if (cart.st018 && (address & 0x40ff06) == 0x3804) {
 			// The ST018's status, as the line started (st018Line), changes as the next one starts.
 		} else if (!cart.gsu || (address & 0x40fffe) != 0x3030) {
@@ -866,7 +889,17 @@ static __attribute__((noinline)) u8 readSlow(u32 address) {
 	}
 	u32 clocks = clocked(cpu.status.clockCount), last = clocks < 4 ? clocks : 4;
 	step(clocks - last);
+	if (sa1Status) {
+		if (!wait.sa1Status) {
+			wait.sa1StatusAt = cpu.th.clock;
+		}
+		wait.sa1Status = true;
+		wait.sa1StatusLast = cpu.th.clock;
+	}
 	u8 data = busRead(address, R.mdr);
+	if (sa1Status && !(address & 1)) {
+		wait.sa1StatusWas = data;
+	}
 	step(last);
 	aluEdge();
 	// Reads of 00-3f,80-bf:4000-43ff are inside the CPU and leave the data bus as it was.
@@ -1921,6 +1954,21 @@ static void fastSkipTurns(u64 turn, bool hvbjoy, bool apu, u64 apuBack, bool vbl
 	}
 }
 
+// A loop that waits for the SA-1's status, first read back before the turn's end and last gap later: the
+// turns that end before the counters' next event, up to the one that reads another. Only the S-CPU's side
+// is left out: the SA-1 is brought up to each read as the read would.
+static void fastSkipSa1Status(u64 turn, u64 back, u64 gap) {
+	u32 h = cpu.counter.hcounter;
+	// It may have changed since, as reading $2301 brought the SA-1 up.
+	if (!turn || fastNext <= h || systemCpuClock != 4 || sa1StatusCPU() != wait.sa1StatusWas) {
+		return;
+	}
+	u64 turns = ((u64) (fastNext - h) * cpu.th.scalar - 1) / turn;
+	if (turns) {
+		fastTakeTurns(sa1StatusTurns(cpu.th.clock + turn - back, turn, gap, turns), turn);
+	}
+}
+
 // Fast mode: a byte of plain memory, read with no clock or side effect (-1 where there is none).
 static int fastPeek(u32 address) {
 	address &= 0xffffff;
@@ -1940,6 +1988,23 @@ static bool fastBranchLong(void) {
 	return fastPeek(waitFrom) == 0x82;
 }
 
+// A turn that read the SA-1's status and nothing else that can change: as fastBranch.
+static void fastSa1StatusTurn(u32 pc) {
+	const u8* regs = (const u8*) &R + WAIT_FROM;
+	bool quiet = sa1Wait.catches == fastCatches;
+	if (sa1Wait.valid && sa1Wait.quiet && quiet && pc == sa1Wait.pc && R.mdr == sa1Wait.mdr && !memcmp(regs, sa1Wait.regs, WAIT_SIZE) &&
+	    !cpu.status.interruptPending && !cpu.status.dmaActive && !cpu.status.dmaPending && !cpu.status.hdmaPending) {
+		fastSkipSa1Status(cpu.th.clock - sa1Wait.clock, cpu.th.clock - wait.sa1StatusAt, wait.sa1StatusLast - wait.sa1StatusAt);
+	}
+	sa1Wait.valid = true;
+	sa1Wait.pc = pc;
+	memcpy(sa1Wait.regs, regs, WAIT_SIZE);
+	sa1Wait.mdr = R.mdr;
+	sa1Wait.clock = cpu.th.clock;
+	sa1Wait.catches = fastCatches;
+	sa1Wait.quiet = quiet;
+}
+
 static void fastBranch(void) {
 	fastCatchUp();
 	u32 pc = R.pc.d;
@@ -1948,7 +2013,13 @@ static void fastBranch(void) {
 	// it is waiting.
 	bool hvbjoy = wait.hvbjoy, apu = wait.apu;
 	wait.hvbjoy = wait.apu = false;
-	if (wait.unsafe) {
+	if (wait.sa1Status && !wait.unsafe && !hvbjoy && !apu && !wait.sa1Count) {
+		fastSa1StatusTurn(pc);
+	} else {
+		sa1Wait.valid = false;
+	}
+	if (wait.unsafe || wait.sa1Status) {
+		wait.sa1Status = false;
 		wait.valid = false;
 		wait.unsafe = false;
 		wait.apuRead = 0;

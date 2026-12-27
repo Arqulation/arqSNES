@@ -743,12 +743,41 @@ static void writeIOShared(u32 address, u8 data) {
 
 static void dmaNormalAtOnce(void);
 
+// SFR
+u8 sa1StatusCPU(void) {
+	return sa1.io.cmeg | sa1.io.cpu_nvsw << 4 | sa1.io.chdma_irqfl << 5 | sa1.io.cpu_ivsw << 6 | sa1.io.cpu_irqfl << 7;
+}
+
+// Fast mode: how many of turns turns the S-CPU can leave out of a loop that only reads the status, at first
+// and gap later in the first of them: those before the one that reads another status or finds an IRQ.
+u64 sa1StatusTurns(u64 first, u64 turn, u64 gap, u64 turns) {
+	const u64 now = cpu.th.clock;
+	const u32 mar = cpu.r.mar;
+	const u8 status = sa1StatusCPU();
+	const bool irq = cpu.r.irq;
+	u64 n = 0;
+	cpu.r.mar = 0x2300;
+	while (n < turns && sa1StatusCPU() == status && cpu.r.irq == irq) {
+		cpu.th.clock = first + n * turn;
+		syncForRead();
+		if (sa1StatusCPU() != status || cpu.r.irq != irq) {
+			break;
+		}
+		cpu.th.clock += gap;
+		syncForRead();
+		++n;
+	}
+	cpu.th.clock = now;
+	cpu.r.mar = mar;
+	return n;
+}
+
 u8 sa1ReadIOCPU(u32 address, u8 data) {
 	syncForRead();
 	switch (0x2200 | (address & 0x1ff)) {
 	// SFR
 	case 0x2300:
-		return sa1.io.cmeg | sa1.io.cpu_nvsw << 4 | sa1.io.chdma_irqfl << 5 | sa1.io.cpu_ivsw << 6 | sa1.io.cpu_irqfl << 7;
+		return sa1StatusCPU();
 	// Doesn't exist on hardware: open bus.
 	case 0x230e:
 		return data;
