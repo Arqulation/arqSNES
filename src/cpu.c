@@ -469,22 +469,28 @@ static void fastIrqSettle(void) {
 	cpuFastReplan();
 }
 
-static void fastPlan(void) {
+// The counters' next event, but for the DRAM refresh and a line's HDMA.
+static u32 fastNextOther(void) {
 	u32 h = cpu.counter.hcounter, next = cpu.counter.hperiod;
-	if (!cpu.status.dramRefresh && (u32) cpu.status.dramRefreshPosition < next) {
-		next = cpu.status.dramRefreshPosition;
-	}
 	if (!cpu.status.hdmaSetupTriggered && (u32) cpu.status.hdmaSetupPosition < next) {
 		next = cpu.status.hdmaSetupPosition;
-	}
-	if (!cpu.status.hdmaTriggered && (u32) cpu.status.hdmaPosition < next) {
-		next = cpu.status.hdmaPosition;
 	}
 	if (cpu.io.hirqEnable && !cpu.status.irqValid && (u32) cpu.io.htime + 10 > h && (u32) cpu.io.htime + 10 < next) {
 		next = cpu.io.htime + 10;
 	}
 	if (cpu.counter.vcounter == ppu.state.vdisp && cpu.status.autoJoypadCounter == 33 && h < 130) {
 		next = next < 130 ? next : 130;
+	}
+	return next;
+}
+
+static void fastPlan(void) {
+	u32 next = fastNextOther();
+	if (!cpu.status.dramRefresh && (u32) cpu.status.dramRefreshPosition < next) {
+		next = cpu.status.dramRefreshPosition;
+	}
+	if (!cpu.status.hdmaTriggered && (u32) cpu.status.hdmaPosition < next) {
+		next = cpu.status.hdmaPosition;
 	}
 	fastNext = next;
 }
@@ -2115,8 +2121,19 @@ static void pollBranch(void) {
 	if (same && settled && poll.turn && poll.known == poll.count && !poll.hold && !sa1IrqLater() && !sys.frameEvent &&
 	    !cpu.status.interruptPending && !cpu.status.dmaActive && !cpu.status.dmaPending && !cpu.status.hdmaPending &&
 	    !cpu.alu.mpyctr && !cpu.alu.divctr && fastNext > cpu.counter.hcounter) {
-		// Those that end before the next event.
-		u64 turns = ((u64) (fastNext - cpu.counter.hcounter) * cpu.th.scalar - 1) / poll.turn;
+		// Those that end before the next event the loop could see something of: the DRAM refresh only takes
+		// its time, and a line's HDMA with no channel on does nothing.
+		const u32 h = cpu.counter.hcounter;
+		const bool refresh = !cpu.status.dramRefresh, idleHdma = !cpu.status.hdmaTriggered && !hdmaActive();
+		u32 next = fastNextOther();
+		if (!cpu.status.hdmaTriggered && !idleHdma && (u32) cpu.status.hdmaPosition < next) {
+			next = cpu.status.hdmaPosition;
+		}
+		struct Sa1Gap gap = { ~0ull, 0 };
+		if (refresh) {
+			gap = (struct Sa1Gap) { now + (u64) (cpu.status.dramRefreshPosition - h) * cpu.th.scalar, 40 * (u64) cpu.th.scalar };
+		}
+		u64 turns = (gapBefore(&gap, now + (u64) (next - h) * cpu.th.scalar) - now - 1) / poll.turn;
 		// A frame ends with nothing left to come later, for a state saved there: one more turn sees to it.
 		if (turns && (cpu.counter.vcounter + 1u == ppu.state.vdisp || cpu.counter.vcounter + 1u >= cpu.counter.vperiod)) {
 			turns--;
@@ -2126,7 +2143,18 @@ static void pollBranch(void) {
 			for (u32 k = 0; k < poll.count; ++k) {
 				poll.reads[k].at = now - poll.turn + poll.into[k];
 			}
-			fastTakeTurns(sa1PollTurns(poll.reads, poll.count, poll.turn, turns, &poll.hold), poll.turn);
+			fastTakeTurns(sa1PollTurns(poll.reads, poll.count, poll.turn, turns, &gap, &poll.hold), poll.turn);
+			// What they went past.
+			if (cpu.th.clock >= gap.from) {
+				cpu.status.dramRefresh = 2;
+				cpu.counterCpu += 40;
+				cpu.counter.hcounter += 40;
+				threadStep(&cpu.th, 40);
+			}
+			if (idleHdma && cpu.counter.hcounter >= (u32) cpu.status.hdmaPosition) {
+				cpu.status.hdmaTriggered = 1;
+			}
+			fastPlan();
 		}
 	}
 	poll.count = 0;

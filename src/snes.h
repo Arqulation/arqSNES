@@ -1114,7 +1114,18 @@ struct Sa1Poll {
 	u64 at;
 	u8 mdr, data;
 };
-u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold);
+// A pause in what is skipped: what would come at from or later comes clocks later (none: from ~0).
+struct Sa1Gap {
+	u64 from, clocks;
+};
+static inline u64 gapAfter(const struct Sa1Gap* gap, u64 clock) {
+	return clock >= gap->from ? clock + gap->clocks : clock;
+}
+// The other way: what comes before this without the gap comes before clock with it.
+static inline u64 gapBefore(const struct Sa1Gap* gap, u64 clock) {
+	return clock <= gap->from ? clock : clock - gap->from <= gap->clocks ? gap->from : clock - gap->clocks;
+}
+u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, const struct Sa1Gap* gap, u32* hold);
 bool sa1IrqLater(void);
 void sa1Sync(void);
 bool sa1PollReads(u32 address);

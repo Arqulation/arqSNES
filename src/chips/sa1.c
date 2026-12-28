@@ -1568,8 +1568,9 @@ bool sa1PollReads(u32 address) {
 // last turn made these reads. Each read brings the SA-1 up to it, and nothing else does; as they all
 // stall it alike, it runs to the last of them at once, or until it writes what they can see. A write
 // after a turn's first reads leaves those (hold of them) as they were in the turn that follows; an IRQ it
-// raised comes as the S-CPU next brings it up, at a read or at a line's end (irqLater).
-u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold) {
+// raised comes as the S-CPU next brings it up, at a read or at a line's end (irqLater). The turns' times
+// are without the gap.
+u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, const struct Sa1Gap* gap, u32* hold) {
 	const bool asleep = sa1.io.sa1_rdyb || sa1.io.sa1_resb;
 	if (sa1.bwramDma || (sa1.state != MAIN && (!asleep || sa1.depth))) {
 		return 0;
@@ -1601,7 +1602,7 @@ u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u3
 	while (same && done < turns) {
 		ahead.at = ~0ull;
 		ahead.stopped = false;
-		cpu.th.clock = reads[count - 1].at + turn * turns;
+		cpu.th.clock = gapAfter(gap, reads[count - 1].at + turn * turns);
 		if (sa1.th.clock < cpu.th.clock) {
 			sa1Run();
 		}
@@ -1610,10 +1611,11 @@ u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u3
 			break;
 		}
 		// The first read that sees it.
+		const u64 at = gapBefore(gap, ahead.at);
 		u32 k = 0;
-		while (done < turns && reads[k].at + turn * (done + 1) < ahead.at) {
+		while (done < turns && reads[k].at + turn * (done + 1) < at) {
 			if (k + 1 == count) {
-				u64 whole = (ahead.at - reads[k].at - 1) / turn;
+				u64 whole = (at - reads[k].at - 1) / turn;
 				done = whole > done ? whole : done + 1;
 				done = done < turns ? done : turns;
 				k = 0;
