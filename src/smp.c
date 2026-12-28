@@ -1172,24 +1172,50 @@ static void spcWaitSkip(void) {
 	if (smp.pc == spcWait.pc) { \
 		spcWaitSkip(); \
 	}
-// Plain RAM (not the I/O registers or the IPL ROM's place) is read and written straight.
+// Plain RAM (not the I/O registers or the IPL ROM's place) is read and written straight, in the run loop.
+// The rest is in functions of its own: written out at every access of every opcode, it makes the loop so
+// large that GCC takes gigabytes of memory over it.
 #define PLAIN(address) ((u16) ((address) - 0x00f0) >= 0x10 && (address) < 0xffc0)
+#define APART static __attribute__((noinline))
+APART void readElsewhere(void) {
+	if ((smp.ad & 0xfffc) == 0x00f4) {
+		WAIT(1, waitStatesFor(smp.ad));
+		smp.dr = readMemory(smp.ad);
+		WAIT(1, waitStatesFor(smp.ad));
+	} else {
+		WAIT(0, waitStatesFor(smp.ad));
+		SMP_BEFORE_READ(smp.ad);
+		smp.dr = readMemory(smp.ad);
+	}
+}
+
+APART void writeElsewhere(void) {
+	WAIT(0, waitStatesFor(smp.ad));
+	SMP_BEFORE_WRITE();
+	writeMemory(smp.ad, smp.dw);
+}
+
+// The DSP brought up to the SMP before plain RAM on a page it may write or read, if it does so there.
+APART void readBehindDsp(void) {
+	SMP_BEFORE_READ(smp.ad);
+}
+
+APART void writeBehindDsp(void) {
+	SMP_BEFORE_WRITE();
+}
+
 #undef READ
 #define READ(target, address) \
 	do { \
 		smp.ad = (address); \
 		if (PLAIN(smp.ad)) { \
 			WAIT(0, smp.externalWaitStates); \
-			SMP_BEFORE_READ(smp.ad); \
+			if (dsp.th.clock < smp.th.clock && dspEchoPage(smp.ad)) { \
+				readBehindDsp(); \
+			} \
 			smp.dr = smp.ramDisable ? 0x5a : dsp.apuram[smp.ad]; \
-		} else if ((smp.ad & 0xfffc) == 0x00f4) { \
-			WAIT(1, waitStatesFor(smp.ad)); \
-			smp.dr = readMemory(smp.ad); \
-			WAIT(1, waitStatesFor(smp.ad)); \
 		} else { \
-			WAIT(0, waitStatesFor(smp.ad)); \
-			SMP_BEFORE_READ(smp.ad); \
-			smp.dr = readMemory(smp.ad); \
+			readElsewhere(); \
 		} \
 		target = smp.dr; \
 	} while (0)
@@ -1200,14 +1226,14 @@ static void spcWaitSkip(void) {
 		smp.dw = (data); \
 		if (PLAIN(smp.ad)) { \
 			WAIT(0, smp.externalWaitStates); \
-			SMP_BEFORE_WRITE(); \
+			if (dsp.th.clock < smp.th.clock) { \
+				writeBehindDsp(); \
+			} \
 			if (smp.ramWritable && !smp.ramDisable) { \
 				dsp.apuram[smp.ad] = smp.dw; \
 			} \
 		} else { \
-			WAIT(0, waitStatesFor(smp.ad)); \
-			SMP_BEFORE_WRITE(); \
-			writeMemory(smp.ad, smp.dw); \
+			writeElsewhere(); \
 		} \
 	} while (0)
 #define SMP_RUN smpRunBalanced

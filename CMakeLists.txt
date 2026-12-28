@@ -14,7 +14,8 @@ check_ipo_supported(RESULT ARQ_SNES_IPO OUTPUT ARQ_SNES_IPO_ERROR)
 if(ARQ_SNES_IPO AND ARQ_SNES_LTO)
 	set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 endif()
-add_compile_options(-O3 -Wall -Wextra -Wno-unused-parameter -fwrapv)
+# -fno-common: GCC before 10 would make globals common symbols, which src/dsp.c's alias can't name
+add_compile_options(-O3 -Wall -Wextra -Wno-unused-parameter -fwrapv -fno-common)
 
 # Arqulators, from the arqulators submodule (git submodule update --init): the Super Game Boy's Game Boy
 # (arqGB, arqGBA's Game Boy core), the composite filter and the libretro core's helpers, gfx and the app.
