@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../snes.h"
 
-// Fast mode's SA-1: the plain 65816 the S-CPU uses, run an instruction at a time between sa1Run's own
+// Balanced and Fast mode's SA-1: the plain 65816 the S-CPU uses, run an instruction at a time between sa1Run's own
 // steps. sa1Run sees to waiting, stopping, sleep, reset and interrupts; the accesses are sa1.c's.
 
 #define R sa1.r

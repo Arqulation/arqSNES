@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../snes.h"
 
-// Fast mode's SA-1 blocks (sa1.c): the plain 65816 again, for an instruction whose bytes a block has
+// Balanced and Fast mode's SA-1 blocks (sa1.c): the plain 65816 again, for an instruction whose bytes a block has
 // kept. sa1.c steps the clock for its fetches first; the bytes then come from the block, leaving the
 // bus as a fetch from the ROM would. Its other accesses are sa1fast.c's.
 

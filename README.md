@@ -78,7 +78,7 @@ with Layer Selection or Channel Selection on.
 | | Renderer (from the next game started) | Software, OpenGL, Vulkan |
 | | Threads (Fast and Balanced) | All, Picture Only, Off |
 | | Frame Skip (Fast) | Off, Auto, 1 to 3 |
-| | SA-1 Recompiler (Fast, x86-64 and AArch64) | On, Off |
+| | SA-1 Recompiler (Fast and Balanced, x86-64 and AArch64) | On, Off |
 | | Super Game Boy Recompiler (x86-64, AArch64 and 32-bit ARM) | Off, On |
 | | Region (restarts the game) | Auto (from the header), NTSC, PAL |
 | | Power-On RAM | Cleared, Patterned |

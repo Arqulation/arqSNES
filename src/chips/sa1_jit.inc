@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-// Fast mode's SA-1 recompiler, included by sa1.c: a block (see blockMake) becomes host code that does
+// Balanced and Fast mode's SA-1 recompiler, included by sa1.c: a block (see blockMake) becomes host code that does
 // what blockRun does for it. Each instruction takes its fetches' steps, leaves the bus and PC as its
 // fetches would, and then either runs as host code (the plain loads, stores, ALU and register
 // instructions, and the branches that end blocks) or calls sa1BlockInstruction. Its accesses to I-RAM
