@@ -24,7 +24,8 @@ static inline void dmaEdge(void);
 // Fast mode's accesses, unless a gun is plugged in: worked out once an instruction.
 static bool fastNow;
 // The pages Balanced mode reads plain memory from (readPlain), worked out once a frame: with an S-DD1 its
-// ROM too, whose fast pages are what its reader gives without a DMA under way; none with a gun plugged
+// ROM too, whose fast pages are what its reader gives without a DMA under way, and with an SA-1 its ROM
+// as its banks are (romPagesCPU); none with a gun plugged
 // in, another CPU clock or another mode.
 static const u8* const noPages[0x10000];
 static const u8* const* plainPages = noPages;
@@ -82,11 +83,16 @@ static u32 waitFrom;
 // Fast mode looks at taken branches back a little way for loops the CPU waits in.
 static void fastBranch(void);
 static bool fastBranchLong(void);
+// Balanced mode with an SA-1: loops that wait for it are looked for (pollBranch).
+static bool pollTrack;
+static void pollBranch(void);
 // A BRL (0x82) back further can close a loop too: it is rare in loops that do work.
 #define idleBranch() \
 	do { \
 		if (fastNow && R.pc.d <= waitFrom && (waitFrom - R.pc.d <= 12 || (waitFrom - R.pc.d <= 0x400 && fastBranchLong()))) { \
 			fastBranch(); \
+		} else if (pollTrack && R.pc.d <= waitFrom && waitFrom - R.pc.d <= 12) { \
+			pollBranch(); \
 		} \
 	} while (0)
 #include "w65816.inc"
@@ -702,6 +708,19 @@ static struct {
 	u32 catches;
 	bool quiet;
 } sa1Wait;
+// Balanced mode: the S-CPU waiting in a loop for the SA-1, as wait above. What the turn read of what the
+// SA-1 can change; a skip can leave the next turn's first reads (hold) to read as they did, with an IRQ
+// the SA-1 raised to come at the read after them.
+static struct {
+	bool valid, quiet, unsafe, irqLater;
+	u32 pc;
+	u8 regs[WAIT_SIZE];
+	u8 mdr;
+	u64 clock;
+	u32 catches;
+	u32 count, hold;
+	struct Sa1Poll reads[4];
+} poll;
 // A write to the APU's ports the SMP was run past in a skip: reads before it get the ports as they were,
 // and ones before the next instruction started (which no SMP instruction comes before) as they are
 // then, each port's write seen from its clock on.
@@ -756,7 +775,11 @@ void cpuFrameStart(void) {
 	wait.catches = fastCatches;
 	fastPlan();
 	fastWaitChoose();
-	plainPages = !systemBalanced || systemFast || inputGuns || systemCpuClock != 4 ? noPages : cart.sdd1 ? busFastPages : busDirectPages;
+	plainPages = !systemBalanced || systemFast || inputGuns || systemCpuClock != 4 ? noPages : cart.sdd1 || cart.sa1 ? busFastPages : busDirectPages;
+	pollTrack = systemBalanced && !systemFast && cart.sa1 && !inputGuns && systemCpuClock == 4 && systemSa1Clock == 4;
+	poll.valid = false;
+	poll.unsafe = true;
+	poll.count = 0;
 	wait.unsafe = false;
 	wait.hvbjoy = false;
 	wait.apu = false;
@@ -849,6 +872,21 @@ static inline __attribute__((always_inline)) u8 read(u32 address) {
 	return readPlain(address);
 }
 
+// A read of the SA-1's that a turn of a loop made, at its place in the turn.
+static u8 pollRead(u32 address) {
+	struct Sa1Poll* read = &poll.reads[poll.count];
+	if (poll.count++ < poll.hold) {
+		return read->data;
+	}
+	poll.hold = 0;
+	if (poll.irqLater) {
+		poll.irqLater = false;
+		R.irq = !R.irq;
+	}
+	*read = (struct Sa1Poll) { address, cpu.th.clock, R.mdr, 0 };
+	return read->data = busRead(address, R.mdr);
+}
+
 static __attribute__((noinline)) u8 readSlow(u32 address) {
 	fastCatchUp();
 	bool sa1Status = false;
@@ -889,6 +927,11 @@ static __attribute__((noinline)) u8 readSlow(u32 address) {
 	}
 	u32 clocks = clocked(cpu.status.clockCount), last = clocks < 4 ? clocks : 4;
 	step(clocks - last);
+	bool polled = false;
+	if (pollTrack && !plainPages[address >> 8]) {
+		polled = poll.count < 4 && sa1PollReads(address);
+		poll.unsafe |= !polled;
+	}
 	if (sa1Status) {
 		if (!wait.sa1Status) {
 			wait.sa1StatusAt = cpu.th.clock;
@@ -896,7 +939,7 @@ static __attribute__((noinline)) u8 readSlow(u32 address) {
 		wait.sa1Status = true;
 		wait.sa1StatusLast = cpu.th.clock;
 	}
-	u8 data = busRead(address, R.mdr);
+	u8 data = polled ? pollRead(address) : busRead(address, R.mdr);
 	if (sa1Status && !(address & 1)) {
 		wait.sa1StatusWas = data;
 	}
@@ -934,6 +977,7 @@ static void write(u32 address, u8 data) {
 		}
 		return;
 	}
+	poll.unsafe = true;
 	aluEdge();
 	cpu.status.clockCount = waitFor(address);
 	dmaEdge();
@@ -2044,6 +2088,35 @@ static void fastBranch(void) {
 	wait.sa1Count = 0;
 }
 
+// Balanced mode: a short jump back, with an SA-1. A turn that read plain memory and what the SA-1 can change,
+// and came round with the same registers and no event inside it, comes round so again while those read
+// the same: the turns that end before the counters' next event are left out up to the one that reads
+// another, but for the last, which the turn a write comes in may be.
+static void pollBranch(void) {
+	const u8* regs = (const u8*) &R + WAIT_FROM;
+	const bool quiet = poll.catches == fastCatches, clean = !poll.unsafe;
+	poll.unsafe = false;
+	if (clean && quiet && poll.count && poll.valid && poll.quiet && !poll.hold && !poll.irqLater && R.pc.d == poll.pc &&
+	    R.mdr == poll.mdr && !memcmp(regs, poll.regs, WAIT_SIZE) && !cpu.status.interruptPending && !cpu.status.dmaActive &&
+	    !cpu.status.dmaPending && !cpu.status.hdmaPending && !cpu.alu.mpyctr && !cpu.alu.divctr && fastNext > cpu.counter.hcounter) {
+		u64 turn = cpu.th.clock - poll.clock;
+		u64 turns = ((u64) (fastNext - cpu.counter.hcounter) * cpu.th.scalar - 1) / turn;
+		if (turns > 1) {
+			fastTakeTurns(sa1PollTurns(poll.reads, poll.count, turn, turns - 1, &poll.hold, &poll.irqLater), turn);
+		}
+	}
+	poll.count = 0;
+	poll.valid = clean;
+	if (clean) {
+		poll.pc = R.pc.d;
+		memcpy(poll.regs, regs, WAIT_SIZE);
+		poll.mdr = R.mdr;
+		poll.clock = cpu.th.clock;
+	}
+	poll.catches = fastCatches;
+	poll.quiet = quiet;
+}
+
 // Fast mode: what an access would see to, once an instruction. A DMA starts at the second access edge.
 static inline __attribute__((always_inline)) void fastBetween(void) {
 	cpu.status.irqLock = 0;
@@ -2093,6 +2166,8 @@ void cpuMain(void) {
 			fastCatchUp();
 		}
 		fastBetween();
+	} else {
+		waitFrom = R.pc.d;
 	}
 	// A waiting CPU idles until an interrupt is looked for and found, then idles once more. A stopped
 	// one idles for good.

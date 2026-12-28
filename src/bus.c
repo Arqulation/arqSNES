@@ -32,7 +32,7 @@ static struct {
 	const u8* memory;
 } directReaders[4];
 static u32 directCount;
-// Fast mode's: as busDirectPages, with the pages of readers plain memory only nearly always.
+// Fast mode's, and Balanced's with an S-DD1 or an SA-1: as busDirectPages, with the pages of readers plain memory only nearly always.
 const u8* busFastPages[0x10000];
 static struct {
 	BusReader reader;

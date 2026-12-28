@@ -1107,6 +1107,15 @@ u64 sa1RunTo(u64 clock, const u32* watch, u32 count);
 u32 sa1WatchCPU(u32 address);
 u8 sa1StatusCPU(void);
 u64 sa1StatusTurns(u64 first, u64 turn, u64 gap, u64 turns);
+// A read of what the SA-1 can change, in a loop the S-CPU waits in: when, the data bus before it, and what
+// it read.
+struct Sa1Poll {
+	u32 address;
+	u64 at;
+	u8 mdr, data;
+};
+u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold, bool* irqLater);
+bool sa1PollReads(u32 address);
 void sa1Run(void);
 u8 sa1ReadIOCPU(u32 address, u8 data);
 void sa1WriteIOCPU(u32 address, u8 data);
