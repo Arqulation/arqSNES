@@ -82,6 +82,7 @@ static u32 jitCellCount;
 static u32 jitCellsGeneration;
 struct JitCell* sa1JitPending;
 u32* const sa1JitLoopLast = &loop.last;
+u64* const sa1JitStart = &ahead.start;
 
 // Set where an instruction called out on a path it may not take (jGoOnIfCalled after it): kept in w25
 // on AArch64.
@@ -369,6 +370,7 @@ static void jWriteBody(bool bankZero, u32 iramSteps, u32 bwSteps) {
 	sa1EmitPatch(other2);
 	sa1EmitPatch(guarded);
 	sa1EmitPatch(watched);
+	sa1EmitStartStore();
 	sa1EmitLd(4, 0, RO(ad));
 	sa1EmitLd(1, 1, RO(dw));
 	sa1EmitArg(0, 0);
@@ -1304,6 +1306,9 @@ static void jStretch(uint8_t* at) {
 // instruction is.
 static void jPlain(const struct Block* b, const uint8_t* kept, u32 n) {
 	jBusOut(false);
+	if (opMayWrite(b->ops[n].bytes[0])) {
+		sa1EmitStartStore();
+	}
 	sa1EmitArgP(0, kept + n * 4);
 	jCallShared(sa1BlockInstruction);
 	jGoOn();
@@ -1372,6 +1377,9 @@ static void* jitMake(const struct Block* b) {
 		if (n) {
 			jExit(sa1EmitLate());
 			jLast(o->pc);
+		}
+		if (opMayWrite(op)) {
+			sa1EmitStartOut();
 		}
 		// JSL takes its last fetch after a push.
 		jSteps(op == 0x22 && !EF ? o->steps - romSteps : o->steps);

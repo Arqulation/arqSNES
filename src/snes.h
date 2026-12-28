@@ -1114,7 +1114,9 @@ struct Sa1Poll {
 	u64 at;
 	u8 mdr, data;
 };
-u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold, bool* irqLater);
+u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold);
+bool sa1IrqLater(void);
+void sa1Sync(void);
 bool sa1PollReads(u32 address);
 void sa1Run(void);
 u8 sa1ReadIOCPU(u32 address, u8 data);

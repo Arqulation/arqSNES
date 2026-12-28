@@ -244,6 +244,16 @@ void sa1EmitLastOut(u32 pc) {
 	aMovImm(&sa1JitE, 20, pc);
 }
 
+void sa1EmitStartOut(void) {
+	sa1JitStepsOut();
+	aDpImm(&sa1JitE, A_ADD_IMM | W64, 26, 22, 0);
+}
+
+void sa1EmitStartStore(void) {
+	aMovImm64(&sa1JitE, JT, (u64) (uintptr_t) sa1JitStart);
+	aStrX(&sa1JitE, 26, JT, 0);
+}
+
 uint8_t* sa1EmitChainJump(struct JitCell* cell) {
 	sa1JitStepsOut();
 	aMovImm64(&sa1JitE, JT, (u64) (uintptr_t) &cell->target);

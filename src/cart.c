@@ -1090,8 +1090,8 @@ void cartSync(void) {
 	if (cart.necdsp && necdsp.th.clock < cpu.th.clock) {
 		necdspRun();
 	}
-	if (cart.sa1 && sa1.th.clock < cpu.th.clock) {
-		sa1Run();
+	if (cart.sa1) {
+		sa1Sync();
 	}
 	if (cart.gsu) {
 		gsuLine();

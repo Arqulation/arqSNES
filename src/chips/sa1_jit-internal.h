@@ -32,6 +32,8 @@ extern u8 sa1JitCalled;
 extern struct JitCell* sa1JitPending;
 // Where the loop sa1Run watches keeps the last instruction's start, which a block's exit leaves.
 extern u32* const sa1JitLoopLast;
+// Where a write that something watches finds the start of its instruction (sa1EmitStartOut).
+extern u64* const sa1JitStart;
 void sa1JitSwap(void);
 void sa1JitStepsOut(void);
 void sa1JitStepsKept(void);
@@ -73,6 +75,10 @@ void sa1EmitStI2(int width, u32 off1, u32 off2, u32 imm);
 void sa1EmitShl16Add(int d, int b, u32 imm);
 void sa1EmitShrFrom(int d, int a, int n);
 void sa1EmitLastOut(u32 pc);
+// The clock as an instruction that writes starts, kept for sa1JitStart, and put there (sa1EmitStartStore)
+// before a call that makes its write.
+void sa1EmitStartOut(void);
+void sa1EmitStartStore(void);
 uint8_t* sa1EmitChainJump(struct JitCell* cell);
 void sa1EmitStubEnter(void);
 void sa1EmitStubLeave(void);

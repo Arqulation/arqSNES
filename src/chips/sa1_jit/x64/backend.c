@@ -217,6 +217,16 @@ void sa1EmitLastOut(u32 pc) {
 	xMovI(&sa1JitE, R12, pc);
 }
 
+// No register is free for it here: it is put there at once.
+void sa1EmitStartOut(void) {
+	sa1JitStepsOut();
+	xMovI64(&sa1JitE, R11, (u64) (uintptr_t) sa1JitStart);
+	xStore(&sa1JitE, 8, M(R11, 0), R14);
+}
+
+void sa1EmitStartStore(void) {
+}
+
 // To the cell's block if there is one; if not, the cell left for blockRun and on to a jump in the other
 // part, for the caller to place.
 uint8_t* sa1EmitChainJump(struct JitCell* cell) {

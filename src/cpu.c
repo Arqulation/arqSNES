@@ -709,10 +709,9 @@ static struct {
 	bool quiet;
 } sa1Wait;
 // Balanced mode: the S-CPU waiting in a loop for the SA-1, as wait above. What the turn read of what the
-// SA-1 can change; a skip can leave the next turn's first reads (hold) to read as they did, with an IRQ
-// the SA-1 raised to come at the read after them.
+// SA-1 can change; a skip can leave the next turn's first reads (hold) to read as they did.
 static struct {
-	bool valid, quiet, unsafe, irqLater;
+	bool valid, quiet, unsafe;
 	u32 pc;
 	u8 regs[WAIT_SIZE];
 	u8 mdr;
@@ -720,6 +719,10 @@ static struct {
 	u32 catches;
 	u32 count, hold;
 	struct Sa1Poll reads[4];
+	// A turn's length and how far into it its reads (known of them) are, once two went by without an
+	// event (0: none have). It holds for as long as the loop goes round the same.
+	u64 turn, into[4];
+	u32 known;
 } poll;
 // A write to the APU's ports the SMP was run past in a skip: reads before it get the ports as they were,
 // and ones before the next instruction started (which no SMP instruction comes before) as they are
@@ -780,6 +783,7 @@ void cpuFrameStart(void) {
 	poll.valid = false;
 	poll.unsafe = true;
 	poll.count = 0;
+	poll.turn = 0;
 	wait.unsafe = false;
 	wait.hvbjoy = false;
 	wait.apu = false;
@@ -876,13 +880,10 @@ static inline __attribute__((always_inline)) u8 read(u32 address) {
 static u8 pollRead(u32 address) {
 	struct Sa1Poll* read = &poll.reads[poll.count];
 	if (poll.count++ < poll.hold) {
+		read->at = cpu.th.clock;
 		return read->data;
 	}
 	poll.hold = 0;
-	if (poll.irqLater) {
-		poll.irqLater = false;
-		R.irq = !R.irq;
-	}
 	*read = (struct Sa1Poll) { address, cpu.th.clock, R.mdr, 0 };
 	return read->data = busRead(address, R.mdr);
 }
@@ -2089,20 +2090,43 @@ static void fastBranch(void) {
 }
 
 // Balanced mode: a short jump back, with an SA-1. A turn that read plain memory and what the SA-1 can change,
-// and came round with the same registers and no event inside it, comes round so again while those read
-// the same: the turns that end before the counters' next event are left out up to the one that reads
-// another, but for the last, which the turn a write comes in may be.
+// and came round with the same registers, comes round so again while those read the same: the turns that
+// end before the counters' next event are left out up to the one that reads another. Its length is that of
+// the last turn no event fell in.
 static void pollBranch(void) {
 	const u8* regs = (const u8*) &R + WAIT_FROM;
+	const u64 now = cpu.th.clock;
 	const bool quiet = poll.catches == fastCatches, clean = !poll.unsafe;
+	const bool same = clean && poll.count && poll.valid && R.pc.d == poll.pc && R.mdr == poll.mdr && !memcmp(regs, poll.regs, WAIT_SIZE);
 	poll.unsafe = false;
-	if (clean && quiet && poll.count && poll.valid && poll.quiet && !poll.hold && !poll.irqLater && R.pc.d == poll.pc &&
-	    R.mdr == poll.mdr && !memcmp(regs, poll.regs, WAIT_SIZE) && !cpu.status.interruptPending && !cpu.status.dmaActive &&
-	    !cpu.status.dmaPending && !cpu.status.hdmaPending && !cpu.alu.mpyctr && !cpu.alu.divctr && fastNext > cpu.counter.hcounter) {
-		u64 turn = cpu.th.clock - poll.clock;
-		u64 turns = ((u64) (fastNext - cpu.counter.hcounter) * cpu.th.scalar - 1) / turn;
-		if (turns > 1) {
-			fastTakeTurns(sa1PollTurns(poll.reads, poll.count, turn, turns - 1, &poll.hold, &poll.irqLater), turn);
+	if (!same) {
+		poll.turn = 0;
+	} else if (quiet && poll.quiet) {
+		// The turn after an event's can still hold the HDMA it started.
+		poll.turn = now - poll.clock;
+		poll.known = poll.count;
+		for (u32 k = 0; k < poll.count; ++k) {
+			poll.into[k] = poll.reads[k].at - poll.clock;
+		}
+	}
+	// After an event, an interrupt it brought (the SA-1's too: a line's end brings it up) may still be on its
+	// way to where the CPU takes it.
+	const bool settled = (quiet && poll.quiet) || !(cpu.status.irqLine || cpu.status.nmiTransition || cpu.status.irqTransition || (R.irq && !R.i));
+	if (same && settled && poll.turn && poll.known == poll.count && !poll.hold && !sa1IrqLater() && !sys.frameEvent &&
+	    !cpu.status.interruptPending && !cpu.status.dmaActive && !cpu.status.dmaPending && !cpu.status.hdmaPending &&
+	    !cpu.alu.mpyctr && !cpu.alu.divctr && fastNext > cpu.counter.hcounter) {
+		// Those that end before the next event.
+		u64 turns = ((u64) (fastNext - cpu.counter.hcounter) * cpu.th.scalar - 1) / poll.turn;
+		// A frame ends with nothing left to come later, for a state saved there: one more turn sees to it.
+		if (turns && (cpu.counter.vcounter + 1u == ppu.state.vdisp || cpu.counter.vcounter + 1u >= cpu.counter.vperiod)) {
+			turns--;
+		}
+		if (turns) {
+			// An event in the turn moved its reads: those to come are as far into theirs as before it.
+			for (u32 k = 0; k < poll.count; ++k) {
+				poll.reads[k].at = now - poll.turn + poll.into[k];
+			}
+			fastTakeTurns(sa1PollTurns(poll.reads, poll.count, poll.turn, turns, &poll.hold), poll.turn);
 		}
 	}
 	poll.count = 0;

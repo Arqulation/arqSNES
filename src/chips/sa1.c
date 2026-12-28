@@ -402,10 +402,26 @@ static inline void iramWrite(u32 address, u8 data) {
 	sa1.iram[busMirror(address, sizeof(sa1.iram))] = data;
 }
 
-static void syncFromCpu(void) {
+// An IRQ to the S-CPU raised in a skip (sa1PollTurns): when, until the S-CPU is brought up to it (~0: none).
+static u64 irqLater = ~0ull;
+
+bool sa1IrqLater(void) {
+	return irqLater != ~0ull;
+}
+
+// The SA-1 brought up to the S-CPU's clock.
+void sa1Sync(void) {
+	if (irqLater <= cpu.th.clock) {
+		irqLater = ~0ull;
+		cpu.r.irq = 1;
+	}
 	if (sa1.th.clock < cpu.th.clock) {
 		sa1Run();
 	}
+}
+
+static void syncFromCpu(void) {
+	sa1Sync();
 }
 
 // A frame starts knowing no loop, as a state loaded at a frame's end does.
@@ -1552,8 +1568,8 @@ bool sa1PollReads(u32 address) {
 // last turn made these reads. Each read brings the SA-1 up to it, and nothing else does; as they all
 // stall it alike, it runs to the last of them at once, or until it writes what they can see. A write
 // after a turn's first reads leaves those (hold of them) as they were in the turn that follows; an IRQ it
-// raised comes with the read after them (irqLater).
-u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold, bool* irqLater) {
+// raised comes as the S-CPU next brings it up, at a read or at a line's end (irqLater).
+u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u32* hold) {
 	const bool asleep = sa1.io.sa1_rdyb || sa1.io.sa1_resb;
 	if (sa1.bwramDma || (sa1.state != MAIN && (!asleep || sa1.depth))) {
 		return 0;
@@ -1614,8 +1630,10 @@ u64 sa1PollTurns(const struct Sa1Poll* reads, u32 count, u64 turn, u64 turns, u3
 		}
 		if (!same || cpu.r.irq != irq) {
 			*hold = k;
-			*irqLater = cpu.r.irq != irq;
-			cpu.r.irq = irq;
+			if (cpu.r.irq != irq) {
+				irqLater = ahead.at;
+				cpu.r.irq = irq;
+			}
 			break;
 		}
 	}
@@ -1636,7 +1654,7 @@ u32 sa1FastWrite(u32 address, u8 data) {
 		loop.valid = false;
 	}
 	if (fastWrite()) {
-		return !ahead.on;
+		return !ahead.on || ahead.at == ~0ull;
 	}
 	R.mar = R.ad;
 	R.mdr = R.dw;
@@ -1915,6 +1933,10 @@ static const u32 opWrites[8] = {
 	0x50505955, 0x40404045, 0x44504950, 0x40504054, 0xf2fef8fa, 0x00000000, 0x44504040, 0x50504040,
 };
 
+static inline bool opMayWrite(u8 op) {
+	return opWrites[op >> 5] >> (op & 31) & 1;
+}
+
 // Balanced mode: whether the instruction at PC can go at once, as nothing in it could stop.
 static bool instructionAtOnce(void) {
 	if (!dmaCanStop() && sa1.th.clock + sa1.th.scalar * 2 * INSTRUCTION_STEPS <= cpu.th.clock) {
@@ -1928,7 +1950,7 @@ static bool instructionAtOnce(void) {
 	} else {
 		return false;
 	}
-	return !(opWrites[op >> 5] >> (op & 31) & 1);
+	return !opMayWrite(op);
 }
 
 // Whether a block can go on: nothing sa1Run sees to between instructions, the timer off, and nothing
@@ -1976,6 +1998,7 @@ static bool blockRun(void) {
 			}
 			loop.last = PC.d;
 		}
+		ahead.start = sa1.th.clock;
 		fastSteps(o->steps);
 		sa1BlockInstruction(o->bytes);
 	}
@@ -2078,15 +2101,10 @@ dispatch:
 		}
 		// Balanced mode: the same, where nothing could stop part way; a block ends that much before the
 		// S-CPU's clock.
-		if (ahead.exact) {
-			if (!instructionAtOnce()) {
-				ahead.at = sa1.th.clock;
-				ahead.stopped = true;
-				return;
-			}
-			ahead.start = sa1.th.clock;
-			sa1FastInstruction();
-			goto main;
+		if (ahead.exact && !instructionAtOnce()) {
+			ahead.at = sa1.th.clock;
+			ahead.stopped = true;
+			return;
 		}
 		if (systemBalanced) {
 			u64 room = sa1.th.scalar * 2 * INSTRUCTION_STEPS;
@@ -2098,7 +2116,8 @@ dispatch:
 					goto main;
 				}
 			}
-			if (instructionAtOnce()) {
+			if (ahead.exact || instructionAtOnce()) {
+				ahead.start = sa1.th.clock;
 				sa1FastInstruction();
 				goto main;
 			}
@@ -2301,6 +2320,7 @@ done:
 }
 
 void sa1Power(void) {
+	irqLater = ~0ull;
 	struct Thread th = sa1.th;
 	memset(&sa1, 0, sizeof(sa1));
 	sa1.th = th;
@@ -2343,6 +2363,7 @@ void sa1Power(void) {
 // a frame, as the console has them, and every bool. Where it stopped and the calls it was in are
 // kept within its stack where they are used (CALL_ and RETURN). Then the ROM's pages.
 void sa1Loaded(void) {
+	irqLater = ~0ull;
 	w65816Loaded(&sa1.r);
 	sa1.io.cb &= 7;
 	sa1.io.db &= 7;
