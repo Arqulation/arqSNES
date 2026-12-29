@@ -123,8 +123,8 @@ starts with it.
 
 Phase 4: cheat codes come from the frontend. A Game Genie code gives its value for reads of its
 address, in either half of the banks; a Pro Action Replay code (or "address:value") writes its value
-to the work RAM as each frame begins, and gives it for reads anywhere else. Only the pages with a code
-read through them, so a game without cheats runs as before.
+to the work RAM, or the SA-1's BW-RAM or I-RAM, as each frame begins, and gives it for reads anywhere
+else. Only the pages with a code read through them, so a game without cheats runs as before.
 
 The rest of phase 4, easiest first, all in now:
 

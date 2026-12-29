@@ -9,9 +9,9 @@
 
 // Cheat codes, as the cartridges that held them worked: a Game Genie code gives a value for a read
 // of its address (a cartridge address, in either half of the banks), and a Pro Action Replay code
-// writes its value to the work RAM as each frame begins (anywhere else, it gives the value for reads
-// as a Game Genie code does). "address:value" and "address=value" are taken as Pro Action Replay
-// codes, and several codes can be joined by '+'.
+// writes its value to the work RAM, or to the SA-1's BW-RAM or I-RAM, as each frame begins (anywhere
+// else, it gives the value for reads as a Game Genie code does). "address:value" and "address=value"
+// are taken as Pro Action Replay codes, and several codes can be joined by '+'.
 
 enum { CHEATS_MAX = 256 };
 
@@ -69,12 +69,22 @@ static bool workRam(u32 address) {
 	return (address & 0xfe0000) == 0x7e0000 || !(address & 0x40e000);
 }
 
+// The memories an SA-1 cartridge's two CPUs share. The SA-1 reads them past the S-CPU's bus, so a value
+// given for the S-CPU's reads alone would miss a game that runs on it.
+static bool sa1Bwram(u32 address) {
+	return cart.sa1 && (address & 0xf00000) == 0x400000;
+}
+
+static bool sa1Iram(u32 address) {
+	return cart.sa1 && (address & 0x40f800) == 0x003000;
+}
+
 static void add(u32 address, u8 value, bool actionReplay) {
 	if (cheatCount == CHEATS_MAX) {
 		return;
 	}
 	address &= 0xffffff;
-	bool everyFrame = actionReplay && workRam(address);
+	bool everyFrame = actionReplay && (workRam(address) || sa1Bwram(address) || sa1Iram(address));
 	cheats[cheatCount++] = (struct Cheat) { address, value, everyFrame };
 	if (!everyFrame) {
 		// A cartridge address reads the same in either half of the banks.
@@ -155,6 +165,14 @@ void cheatFrame(void) {
 		const struct Cheat* c = &cheats[i];
 		if (c->everyFrame) {
 			u32 a = c->address;
+			if (sa1Bwram(a)) {
+				sa1WriteBwramCPU(a, c->value);
+				continue;
+			}
+			if (sa1Iram(a)) {
+				sa1WriteIramCPU(a & 0x7ff, c->value);
+				continue;
+			}
 			cpu.wram[(a & 0xfe0000) == 0x7e0000 ? a & 0x1ffff : a & 0x1fff] = c->value;
 		}
 	}
