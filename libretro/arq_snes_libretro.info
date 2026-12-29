@@ -6,7 +6,7 @@ corename = "arqSNES"
 supported_extensions = "sfc|smc|bs|st|gb|gbc"
 license = "GPL-2.0-or-later"
 permissions = ""
-display_version = "1.4"
+display_version = "1.5"
 
 # Hardware Information
 manufacturer = "Nintendo"
