@@ -34,6 +34,8 @@ extern struct JitCell* sa1JitPending;
 extern u32* const sa1JitLoopLast;
 // Where a write that something watches finds the start of its instruction (sa1EmitStartOut).
 extern u64* const sa1JitStart;
+// The latest a write can start (sa1EmitLateToWrite).
+extern const u64* const sa1JitWriteLimit;
 void sa1JitSwap(void);
 void sa1JitStepsOut(void);
 void sa1JitStepsKept(void);
@@ -85,6 +87,7 @@ void sa1EmitStubLeave(void);
 void sa1EmitCallStub(const uint8_t* stub);
 void sa1EmitStepsAdd(u32 n);
 uint8_t* sa1EmitLate(void);
+uint8_t* sa1EmitLateToWrite(void);
 void sa1EmitPrologue(void);
 void sa1EmitEpilogue(void);
 void sa1EmitFlush(uint8_t* start, uint8_t* end);

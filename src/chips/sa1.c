@@ -1940,6 +1940,8 @@ static inline bool dmaCanStop(void) {
 
 // More clock steps than an instruction takes.
 enum { INSTRUCTION_STEPS = 48 };
+// The latest an instruction that may write can start at once in this run: that much before the S-CPU's clock.
+static u64 writeLimit;
 
 // The instructions that write, a bit each: stores, read-modify-writes, block moves, pushes and calls.
 static const u32 opWrites[8] = {
@@ -2009,6 +2011,9 @@ static bool blockRun(void) {
 			    sa1.io.sa1_resb || sa1.status.interruptPending || (sa1.io.hen | sa1.io.ven) || dmaCanStop() || PC.d != o->pc) {
 				return true;
 			}
+			if (!systemFast && writeLimit < sa1.th.clock && opMayWrite(o->bytes[0])) {
+				return true;
+			}
 			loop.last = PC.d;
 		}
 		ahead.start = sa1.th.clock;
@@ -2024,6 +2029,8 @@ void sa1Run(void) {
 	if (!systemFast) {
 		loop.valid = false;
 		counting.valid = false;
+		u64 room = sa1.th.scalar * 2 * INSTRUCTION_STEPS;
+		writeLimit = cpu.th.clock > room ? cpu.th.clock - room : 0;
 	}
 dispatch:
 	switch (sa1.state) {
@@ -2112,28 +2119,19 @@ dispatch:
 			}
 			goto main;
 		}
-		// Balanced mode: the same, where nothing could stop part way; a block ends that much before the
-		// S-CPU's clock.
+		// Balanced mode: the same, where nothing could stop part way; a block ends before a write too near
+		// the S-CPU's clock (writeLimit).
 		if (ahead.exact && !instructionAtOnce()) {
 			ahead.at = sa1.th.clock;
 			ahead.stopped = true;
 			return;
 		}
-		if (systemBalanced) {
-			u64 room = sa1.th.scalar * 2 * INSTRUCTION_STEPS;
-			if (sa1.th.clock + room <= cpu.th.clock) {
-				cpu.th.clock -= room;
-				bool ran = blockRun();
-				cpu.th.clock += room;
-				if (ran) {
-					goto main;
-				}
-			}
-			if (ahead.exact || instructionAtOnce()) {
+		if (systemBalanced && (ahead.exact || instructionAtOnce())) {
+			if (!blockRun()) {
 				ahead.start = sa1.th.clock;
 				sa1FastInstruction();
-				goto main;
 			}
+			goto main;
 		}
 		FETCH(R.op);
 		sa1.state = R.op;

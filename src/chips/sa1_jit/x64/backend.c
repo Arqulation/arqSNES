@@ -281,6 +281,13 @@ uint8_t* sa1EmitLate(void) {
 	return xJcc(&sa1JitE, CC_B, NULL);
 }
 
+uint8_t* sa1EmitLateToWrite(void) {
+	sa1JitStepsOut();
+	xMovI64(&sa1JitE, R11, (u64) (uintptr_t) sa1JitWriteLimit);
+	xAluRR(&sa1JitE, X_CMP, 8, M(R11, 0), R14);
+	return xJcc(&sa1JitE, CC_B, NULL);
+}
+
 void sa1EmitPrologue(void) {
 	xPush(&sa1JitE, JB);
 	xPush(&sa1JitE, RBP);

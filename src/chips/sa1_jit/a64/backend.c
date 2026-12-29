@@ -303,6 +303,14 @@ uint8_t* sa1EmitLate(void) {
 	return aBcond(&sa1JitE, C_LO, NULL);
 }
 
+uint8_t* sa1EmitLateToWrite(void) {
+	sa1JitStepsOut();
+	aMovImm64(&sa1JitE, JT, (u64) (uintptr_t) sa1JitWriteLimit);
+	aLdrX(&sa1JitE, JT, JT, 0);
+	aDp(&sa1JitE, A_SUBS | W64, ZR, JT, 22, S_LSL, 0);
+	return aBcond(&sa1JitE, C_LO, NULL);
+}
+
 void sa1EmitPrologue(void) {
 	aPush(&sa1JitE, 29, 30, 80);
 	aStp(&sa1JitE, 19, 20, 16);

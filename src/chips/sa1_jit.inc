@@ -83,6 +83,9 @@ static u32 jitCellsGeneration;
 struct JitCell* sa1JitPending;
 u32* const sa1JitLoopLast = &loop.last;
 u64* const sa1JitStart = &ahead.start;
+const u64* const sa1JitWriteLimit = &writeLimit;
+// Whether the code is for Fast mode; Balanced mode's looks at writeLimit.
+static bool jitFast;
 
 // Set where an instruction called out on a path it may not take (jGoOnIfCalled after it): kept in w25
 // on AArch64.
@@ -1376,6 +1379,12 @@ static void* jitMake(const struct Block* b) {
 		u32 length = opLength[op] + (longerWithM(op) && !MF) + (longerWithX(op) && !XF);
 		if (n) {
 			jExit(sa1EmitLate());
+		}
+		// The first too, as another block's end can come here.
+		if (!jitFast && opMayWrite(op)) {
+			jExit(sa1EmitLateToWrite());
+		}
+		if (n) {
 			jLast(o->pc);
 		}
 		if (opMayWrite(op)) {
@@ -1516,6 +1525,10 @@ static struct Block jitScratch;
 
 // The host code of the block at PC once it's hot: NULL where there is none yet.
 static void* jitFind(void) {
+	if (jitFast != systemFast) {
+		jitFast = systemFast;
+		blockGeneration++;
+	}
 	if (jitCellsGeneration != blockGeneration) {
 		// Blocks of an older generation are gone, and the exits to them.
 		jitCellCount = 0;
