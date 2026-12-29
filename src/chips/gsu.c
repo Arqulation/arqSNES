@@ -1226,6 +1226,10 @@ u8 gsuReadRomCPU(u32 address, u8 data) {
 	return cart.rom[address];
 }
 
+void gsuRomChanged(void) {
+	gsuJitDrop();
+}
+
 void gsuWriteRomCPU(u32 address, u8 data) {
 	(void) address;
 	(void) data;

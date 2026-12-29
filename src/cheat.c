@@ -10,7 +10,9 @@
 // Cheat codes, as the cartridges that held them worked: a Game Genie code gives a value for a read
 // of its address (a cartridge address, in either half of the banks), and a Pro Action Replay code
 // writes its value to the work RAM, or to the SA-1's BW-RAM or I-RAM, as each frame begins (anywhere
-// else, it gives the value for reads as a Game Genie code does). "address:value" and "address=value"
+// else, it gives the value for reads as a Game Genie code does). The SA-1 and the Super FX read their
+// cartridge's ROM without the S-CPU's bus, where no such cartridge could change it: a code for that ROM
+// changes its byte instead, as the codes made for emulators expect. "address:value" and "address=value"
 // are taken as Pro Action Replay codes, and several codes can be joined by '+'.
 
 enum { CHEATS_MAX = 256 };
@@ -19,12 +21,79 @@ struct Cheat {
 	u32 address;
 	u8 value;
 	bool everyFrame;
+	bool inRom;
 };
 
 static struct Cheat cheats[CHEATS_MAX];
 static int cheatCount;
 
+// The ROM's bytes changed by codes, as they were.
+static struct {
+	u32 place;
+	u8 was;
+} patched[CHEATS_MAX];
+static int patchedCount;
+
+// The ROM is the frontend's copy (retro_load_game), so it can be written.
+static u8* romBytes(void) {
+	return (u8*) cart.rom;
+}
+
+static void romRestore(void) {
+	while (patchedCount) {
+		--patchedCount;
+		romBytes()[patched[patchedCount].place] = patched[patchedCount].was;
+	}
+}
+
+// Whether an address is in ROM an SA-1 or a Super FX reads too, and where: ~0 while nothing of it is there.
+static bool sharedRom(u32 address, u32* place) {
+	BusReader reader = busReaderAt(address, place);
+	if (cart.sa1 && reader == sa1ReadRomCPU) {
+		*place = sa1RomPlace(*place);
+		return true;
+	}
+	return reader == gsuReadRomCPU;
+}
+
+static void romPatch(const struct Cheat* c) {
+	u32 place;
+	if (!sharedRom(c->address, &place) || place >= cart.romSize || patchedCount == CHEATS_MAX) {
+		return;
+	}
+	for (int i = 0; i < patchedCount; ++i) {
+		if (patched[i].place == place) {
+			return;
+		}
+	}
+	patched[patchedCount].place = place;
+	patched[patchedCount++].was = romBytes()[place];
+	romBytes()[place] = c->value;
+}
+
+// What was compiled from the ROM is made again.
+static void romChanged(void) {
+	if (cart.sa1) {
+		sa1RomChanged();
+	} else {
+		gsuRomChanged();
+	}
+}
+
+void cheatRomMoved(void) {
+	romRestore();
+	for (int i = 0; i < cheatCount; ++i) {
+		if (cheats[i].inRom) {
+			romPatch(&cheats[i]);
+		}
+	}
+}
+
 void cheatReset(void) {
+	if (patchedCount) {
+		romRestore();
+		romChanged();
+	}
 	cheatCount = 0;
 	busCheatsOff();
 }
@@ -85,8 +154,13 @@ static void add(u32 address, u8 value, bool actionReplay) {
 	}
 	address &= 0xffffff;
 	bool everyFrame = actionReplay && (workRam(address) || sa1Bwram(address) || sa1Iram(address));
-	cheats[cheatCount++] = (struct Cheat) { address, value, everyFrame };
-	if (!everyFrame) {
+	u32 place;
+	bool inRom = !everyFrame && sharedRom(address, &place);
+	cheats[cheatCount++] = (struct Cheat) { address, value, everyFrame, inRom };
+	if (inRom) {
+		romPatch(&cheats[cheatCount - 1]);
+		romChanged();
+	} else if (!everyFrame) {
 		// A cartridge address reads the same in either half of the banks.
 		busCheat(address >> 8);
 		busCheat((address ^ 0x800000) >> 8);
@@ -95,7 +169,7 @@ static void add(u32 address, u8 value, bool actionReplay) {
 
 void cheatHook(void) {
 	for (int i = 0; i < cheatCount; ++i) {
-		if (!cheats[i].everyFrame) {
+		if (!cheats[i].everyFrame && !cheats[i].inRom) {
 			busCheat(cheats[i].address >> 8);
 			busCheat((cheats[i].address ^ 0x800000) >> 8);
 		}
@@ -153,7 +227,7 @@ bool cheatAdd(const char* text) {
 u8 cheatRead(u32 address, u8 data) {
 	for (int i = 0; i < cheatCount; ++i) {
 		const struct Cheat* c = &cheats[i];
-		if (!c->everyFrame && (c->address == address || (c->address ^ 0x800000) == address)) {
+		if (!c->everyFrame && !c->inRom && (c->address == address || (c->address ^ 0x800000) == address)) {
 			return c->value;
 		}
 	}

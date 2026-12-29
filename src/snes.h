@@ -529,6 +529,10 @@ void cheatFrame(void);
 // A page read through the cheats, and all pages back as they were.
 void busCheat(u32 page);
 void busCheatsOff(void);
+// The page's own reader at an address, and what it is given.
+BusReader busReaderAt(u32 address, u32* target);
+// The SA-1's banks changed: the codes for its ROM go to where their addresses are now.
+void cheatRomMoved(void);
 void busWrite(u32 address, u8 data);
 u32 busMirrorOver(u32 address, u32 size);
 // An address in a memory of size bytes; one past its end is mirrored down as the hardware's
@@ -1135,6 +1139,9 @@ void sa1Run(void);
 u8 sa1ReadIOCPU(u32 address, u8 data);
 void sa1WriteIOCPU(u32 address, u8 data);
 u8 sa1ReadRomCPU(u32 address, u8 data);
+// Where in the ROM the S-CPU reads what sa1ReadRomCPU is given (~0: a memory pack), and its bytes changed.
+u32 sa1RomPlace(u32 target);
+void sa1RomChanged(void);
 void sa1WriteRomCPU(u32 address, u8 data);
 u8 sa1ReadBwramCPU(u32 address, u8 data);
 void sa1WriteBwramCPU(u32 address, u8 data);
@@ -1222,6 +1229,8 @@ void gsuStop(void);
 u8 gsuReadIO(u32 address, u8 data);
 void gsuWriteIO(u32 address, u8 data);
 u8 gsuReadRomCPU(u32 address, u8 data);
+// The ROM's bytes changed.
+void gsuRomChanged(void);
 void gsuWriteRomCPU(u32 address, u8 data);
 u8 gsuReadRamCPU(u32 address, u8 data);
 // The RAM as gsuReadRamCPU reads it, NULL while the GSU has it.

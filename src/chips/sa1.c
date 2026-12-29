@@ -323,10 +323,21 @@ static void romBlocksFind(u32* starts) {
 }
 
 static void romPagesCPU(void) {
+	cheatRomMoved();
 	fetchPage = ~0u;
 	blockGeneration++;
 	busFastMap(sa1ReadRomCPU, romPageCPU);
 	romBlocksFind(romBlocksSA1);
+}
+
+u32 sa1RomPlace(u32 target) {
+	u32 address = romAddressCPU(target);
+	return (address & 0x400000) && bsPresent() ? ~0u : busMirror(address, cart.romSize);
+}
+
+void sa1RomChanged(void) {
+	fetchPage = ~0u;
+	blockGeneration++;
 }
 
 // After a state is loaded: the pages and the blocks stay if the banks are where they were, for run-ahead

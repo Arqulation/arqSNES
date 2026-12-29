@@ -397,6 +397,22 @@ void busCheat(u32 page) {
 	pages[page] = (struct Page) { .id = CHEAT_HANDLER, .mixed = false, .base = page << 8 };
 }
 
+BusReader busReaderAt(u32 address, u32* target) {
+	const struct Page* page = &pages[address >> 8 & 0xffff];
+	for (u32 i = 0; i < hookedCount; ++i) {
+		if (hooked[i].page == (address >> 8 & 0xffff)) {
+			page = &hooked[i].was;
+		}
+	}
+	if (page->mixed) {
+		const struct MixedPage* mixed = &mixedPages[page->base];
+		*target = mixed->target[address & 0xff];
+		return readers[mixed->id[address & 0xff]];
+	}
+	*target = page->base + (address & 0xff);
+	return readers[page->id];
+}
+
 void busCheatsOff(void) {
 	while (hookedCount) {
 		--hookedCount;

@@ -2430,6 +2430,8 @@ bool retro_load_game(const struct retro_game_info* info) {
 	// The Super Game Boy's Game Boy starts as the option has it, generating no code when it's Off.
 	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));
 
+	// Its codes come off before the game they changed goes.
+	cheatReset();
 	free(game);
 	size_t size = info->size;
 	// A memory pack goes in the BS-X cartridge's slot, a Sufami Turbo cartridge in the base's slot A.
