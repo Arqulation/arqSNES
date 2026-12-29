@@ -4,6 +4,7 @@
 #include "snes.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -205,20 +206,67 @@ static bool addCode(const char* code) {
 	return false;
 }
 
+static bool allOf(const char* text, size_t length, const char* digits) {
+	return strlen(text) == length && strspn(text, digits) == length;
+}
+
+static bool isHex(const char* text, size_t length) {
+	return allOf(text, length, "0123456789ABCDEFabcdef");
+}
+
+// Codes lists carry in a form of their own: a code split by '+' where its dash or nothing belongs ("DFC3+170F",
+// "7F4568+80"), which is two parts, and a Pro Action Replay code for the ROM without the zeros it starts with
+// ("1803104"). Puts the code in whole, and returns how many parts it took, 0 if it's none of these.
+static int oddCode(const char* part, const char* next, char whole[32]) {
+	if (isHex(part, 4) && next && isHex(next, 4)) {
+		snprintf(whole, 32, "%s-%s", part, next);
+		return 2;
+	}
+	if (isHex(part, 6) && next && isHex(next, 2)) {
+		snprintf(whole, 32, "%s%s", part, next);
+		return 2;
+	}
+	u32 number;
+	int length = (int) strlen(part);
+	// Not a work RAM address with digits missing.
+	if ((isHex(part, 6) || isHex(part, 7)) && strncmp(part, "7E", 2) && strncmp(part, "7F", 2) && strncmp(part, "7e", 2) &&
+	    strncmp(part, "7f", 2) && hexNumber(part, length, &number) && (number >> 8 & 0x8000)) {
+		snprintf(whole, 32, "%08X", (unsigned) number);
+		return 1;
+	}
+	return 0;
+}
+
+// The next part of a list joined by '+', spaces taken out; false at its end.
+static bool nextPart(const char** text, char part[32]) {
+	const char* p = *text;
+	size_t n = 0;
+	if (!*p) {
+		return false;
+	}
+	for (; *p && *p != '+'; ++p) {
+		if (*p != ' ' && *p != '\t' && n < 31) {
+			part[n++] = *p;
+		}
+	}
+	part[n] = 0;
+	*text = *p ? p + 1 : p;
+	return true;
+}
+
 bool cheatAdd(const char* text) {
 	bool any = false;
-	char code[32];
-	size_t n = 0;
-	for (const char* p = text;; ++p) {
-		if (*p == '+' || *p == 0) {
-			code[n] = 0;
-			any |= n && addCode(code);
-			n = 0;
-			if (!*p) {
-				break;
-			}
-		} else if (*p != ' ' && *p != '\t' && n < sizeof(code) - 1) {
-			code[n++] = *p;
+	char part[32], next[32], whole[32];
+	while (nextPart(&text, part)) {
+		if (addCode(part)) {
+			any = true;
+			continue;
+		}
+		const char* after = text;
+		int parts = oddCode(part, nextPart(&after, next) ? next : NULL, whole);
+		if (parts && addCode(whole)) {
+			any = true;
+			text = parts == 2 ? after : text;
 		}
 	}
 	return any;
