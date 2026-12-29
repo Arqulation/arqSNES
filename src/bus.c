@@ -44,8 +44,8 @@ static struct MixedPage* mixedPages;
 static u32 mixedCount, mixedSpace;
 static BusReader readers[256];
 
-// Pages with a cheat code read through the last handler, which goes to the page's own and then the
-// cheats; other pages read as they are.
+// Pages with a cheat code go through the last handler: a read to the page's own and then the cheats, a
+// write to the page's own. Other pages are as they are.
 enum { CHEAT_PAGES = 512 };
 static struct {
 	u32 page;
@@ -355,6 +355,22 @@ static u8 readCheat(u32 address, u8 data) {
 	return cheatRead(address, data);
 }
 
+// A write to such a page goes to the page's own writer: a code may be for memory the game writes.
+static void writeCheat(u32 address, u8 data) {
+	for (u32 i = 0; i < hookedCount; ++i) {
+		if (hooked[i].page == address >> 8) {
+			const struct Page* page = &hooked[i].was;
+			if (!page->mixed) {
+				writers[page->id](page->base + (address & 0xff), data);
+			} else {
+				const struct MixedPage* mixed = &mixedPages[page->base];
+				writers[mixed->id[address & 0xff]](mixed->target[address & 0xff], data);
+			}
+			return;
+		}
+	}
+}
+
 void busCheat(u32 page) {
 	page &= 0xffff;
 	if (pages[page].id == CHEAT_HANDLER && !pages[page].mixed) {
@@ -377,6 +393,7 @@ void busCheat(u32 page) {
 	}
 	++hookedCount;
 	readers[CHEAT_HANDLER] = readCheat;
+	writers[CHEAT_HANDLER] = writeCheat;
 	pages[page] = (struct Page) { .id = CHEAT_HANDLER, .mixed = false, .base = page << 8 };
 }
 
