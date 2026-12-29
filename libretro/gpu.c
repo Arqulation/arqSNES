@@ -226,15 +226,15 @@ static void pictureGiven(GfxTexture* picture) {
 static GfxTexture *canvasDrawn, *canvasBetween;
 static int32_t canvasTop, canvasWide, canvasBlend, canvasField;
 
-unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsigned y, unsigned h, int field, bool follows, int blend,
-                        const uint16_t colors[16][32]) {
+unsigned gpuCanvasFrame(const uint32_t* canvas, unsigned width, unsigned x, unsigned y, unsigned h, int field, bool hires, bool follows,
+                        int blend, const uint16_t colors[16][32]) {
 	canvasDrawn = NULL;
 	if (!device) {
 		return 256;
 	}
 	// Take the S-PPU's rows (the ones the GPU didn't draw) from the canvas, and check whether any row has a
 	// pixel pair that differs.
-	bool wide = gpuPpuHires(lines);
+	bool wide = hires;
 	for (unsigned r = y; r < y + h && r < CANVAS_HEIGHT; ++r) {
 		if (gpuPpuGiven(lines, r) || (field >= 0 && (int) (r & 1) != field)) {
 			continue;

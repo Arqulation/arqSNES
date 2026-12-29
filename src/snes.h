@@ -108,6 +108,8 @@ extern u8 ppuWide;
 extern bool ppuWideAll, ppuWideSprites;
 // Widescreen: the canvas rows the S-PPU drew, whose sides alone are the line renderer's.
 extern bool ppuWideSides[];
+// The canvas rows with a hires mode's pixels, black or not: the picture is twice as wide for them.
+extern bool ppuRowHires[];
 extern u8 ppuHidden;
 // Fast mode's sound, and its lines, on threads of their own: the same output, on other cores.
 extern bool systemSoundThread;

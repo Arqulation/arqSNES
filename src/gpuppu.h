@@ -31,9 +31,6 @@ void gpuPpuBegin(struct GpuPpu* g);
 bool gpuPpuLine(struct GpuPpu* g, unsigned row, const struct FastPpuLine* line, bool vramChanged);
 // Whether the frame has been given the row yet.
 bool gpuPpuGiven(struct GpuPpu* g, unsigned row);
-// Whether any line given this frame is hi-res (modes 5 and 6, or pseudo hi-res), so its pixel pairs may
-// differ.
-bool gpuPpuHires(struct GpuPpu* g);
 // Gives a canvas row the CPU drew. Its 512 pixels are passed through as they are.
 void gpuPpuRow(struct GpuPpu* g, unsigned row, const uint32_t* pixels);
 // Draws the frame. Returns the canvas values of rows 0 to rows - 1 in an RG32UI texture 256 wide, with 0 in

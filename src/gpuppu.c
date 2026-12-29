@@ -42,7 +42,6 @@ struct GpuPpu {
 	// VRAM changed since the last version was taken: a blank line takes none, so a change while the screen
 	// is blank waits for the next line that shows something.
 	bool vramPending;
-	bool hires;
 	// The most sprites any given line has, so only that many sprites' words are uploaded.
 	uint32_t mostSprites;
 	// Rows drawn with their mode's own program and with the any-mode one, and the modes whose own program has
@@ -141,7 +140,6 @@ void gpuPpuBegin(struct GpuPpu* g) {
 	memset(g->given, 0, (size_t) g->rows * sizeof *g->given);
 	g->vramVersions = g->cgramVersions = 0;
 	g->vramPending = false;
-	g->hires = false;
 	g->mostSprites = 0;
 }
 
@@ -179,10 +177,6 @@ static uint32_t u16(int value) {
 
 bool gpuPpuGiven(struct GpuPpu* g, unsigned row) {
 	return row < (unsigned) g->rows && g->given[row];
-}
-
-bool gpuPpuHires(struct GpuPpu* g) {
-	return g->hires;
 }
 
 void gpuPpuCounts(struct GpuPpu* g, unsigned long* ownRows, unsigned long* anyRows) {
@@ -266,7 +260,6 @@ bool gpuPpuLine(struct GpuPpu* g, unsigned row, const struct FastPpuLine* l, boo
 	}
 	g->given[row] = true;
 	g->cpu[row] = false;
-	g->hires |= !l->blank && ((l->bgMode & 7) == 5 || (l->bgMode & 7) == 6 || (l->screenMode & 0x08));
 	return true;
 }
 

@@ -19,6 +19,7 @@ bool ppuHdPerspective;
 u8 ppuWide;
 bool ppuWideAll, ppuWideSprites;
 bool ppuWideSides[CANVAS_HEIGHT];
+bool ppuRowHires[CANVAS_HEIGHT];
 u8 ppuHidden;
 
 #define VCOUNTER ppu.counter.vcounter
@@ -971,6 +972,7 @@ static void dacScanline(void) {
 		// The border on the left.
 		ppu.dac.line += sys.pal ? 22 : 26;
 		ppu.dac.lineValid = true;
+		ppuRowHires[ppu.dac.line / CANVAS_WIDTH] = false;
 		rowOnce(ppu.dac.line / CANVAS_WIDTH);
 	}
 
@@ -1118,6 +1120,13 @@ static __attribute__((noinline)) void dacShown(bool hires, u16* belowColor, u16*
 	}
 }
 
+// The row being drawn has a hires mode's pixels, unless the screen is off.
+static inline void rowHiresNoted(void) {
+	if ((ppu.io.pseudoHires || ppu.io.bgMode == 5 || ppu.io.bgMode == 6) && ppu.dac.lineValid && !ppu.io.displayDisable) {
+		ppuRowHires[ppu.dac.line / CANVAS_WIDTH] = true;
+	}
+}
+
 static void dacRun(void) {
 	if (VCOUNTER == 0) {
 		return;
@@ -1133,6 +1142,7 @@ static void dacRun(void) {
 	if (!ppu.dac.lineValid) {
 		return;
 	}
+	rowHiresNoted();
 	u32* line = &ppuCanvas[ppu.dac.line];
 	line[0] = ppu.io.displayBrightness << 15 | (hires ? belowColor : aboveColor);
 	line[1] = ppu.io.displayBrightness << 15 | aboveColor;
@@ -4017,6 +4027,7 @@ static void putComposed(const struct Composed* c) {
 }
 
 static void composeWith(const struct WindowEffect effects[4], const u8* objPalette, const u8* objPriority, bool refreshed, bool wide) {
+	rowHiresNoted();
 	if (!(systemBalanced && composeBalanced(effects, objPalette, objPriority, wide))) {
 		bgLinesReady();
 		composeLine(effects, objPalette, objPriority, refreshed, wide);
@@ -4190,6 +4201,9 @@ static void fastWholeLine(bool sides) {
 	if (threaded && fastStale) {
 		fastPpuResync(ppu.vram, ppu.cgram);
 		fastStale = false;
+	}
+	if (!sides) {
+		rowHiresNoted();
 	}
 	struct FastPpuLine* line = fastPpuNext(threaded);
 	line->vram = ppu.vram;
