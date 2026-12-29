@@ -16,6 +16,11 @@ if(ARQ_SNES_IPO AND ARQ_SNES_LTO)
 endif()
 # -fno-common: GCC before 10 would make globals common symbols, which src/dsp.c's alias can't name
 add_compile_options(-O3 -Wall -Wextra -Wno-unused-parameter -fwrapv -fno-common)
+# On a small in-order ARM core, where a function or a loop starts within a cache line changes how fast it runs. Without
+# link-time optimization a change anywhere moved it, and made an SA-1 game's frames up to 4% slower; with it, not.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|arm)" AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+	add_compile_options(-falign-functions=64 -falign-loops=32)
+endif()
 
 # Arqulators, from the arqulators submodule (git submodule update --init): the Super Game Boy's Game Boy
 # (arqGB, arqGBA's Game Boy core), the composite filter and the libretro core's helpers, gfx and the app.
