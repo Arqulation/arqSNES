@@ -42,9 +42,10 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
   cartridge.
 - IPS, UPS and BPS patches beside the game, which RetroArch and the app apply.
 
-A DSP save state resumes the chip at the saved program address with the firmware currently in use.
-Keep the same firmware when loading a state. If you switch firmware, start the game again and use
-the game's own save.
+New NEC DSP save states record the firmware in use. Use the same firmware when loading a state.
+Older states load with the firmware currently selected for the game. If you switch firmware, start
+the game again and use the game's own save. During rollback, the core also checks the firmware on
+incoming states. All players should agree on their firmware before connecting.
 
 ## Controls
 

@@ -528,6 +528,7 @@ static bool loadNecdspFirmware(const char* name, u32 programWords, u32 dataWords
 		}
 	}
 
+	arqSha256(firmware, total, cart.necdspDigest);
 	memset(&necdspFirmware, 0, sizeof(necdspFirmware));
 	for (u32 n = 0; n < programWords; ++n) {
 		necdspFirmware.programROM[n] = firmware[n * 3] | firmware[n * 3 + 1] << 8 | firmware[n * 3 + 2] << 16;

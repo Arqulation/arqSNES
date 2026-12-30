@@ -105,6 +105,35 @@ def run_tests(reliabios, core_path):
         def test_builtin_dsp1b(self):
             self.check_builtin(self.cart, "dsp1b")
 
+        def restore(self, state):
+            load = self.core.lib.retro_unserialize
+            load.argtypes = (ctypes.c_void_p, ctypes.c_size_t)
+            load.restype = ctypes.c_bool
+            return load(ctypes.create_string_buffer(state), len(state))
+
+        def test_state_rejects_other_firmware_without_changing_the_game(self):
+            self.core.load(str(self.cart))
+            self.core.run(1)
+            original = self.core.serialize()
+            self.core.close()
+
+            (self.system / "dsp1b.rom").write_bytes(synthetic_firmware(0xb101))
+            self.core = TestCore(self.system)
+            self.addCleanup(self.core.close)
+            self.core.load(str(self.cart))
+            self.core.run(2)
+            running = self.core.serialize()
+            self.assertTrue(original and running)
+            self.assertFalse(self.restore(original))
+            self.assertTrue(any("different NEC DSP firmware" in line for line in self.core.messages))
+            self.assertEqual(self.core.serialize(), running)
+            self.assertTrue(self.restore(running))
+
+            # Version 15 can have the 40-byte keypad trailer but has no firmware digest.
+            trailer_at = len(original) - 40
+            legacy = original[:4] + (15).to_bytes(4, "little") + original[8:trailer_at - 32] + original[trailer_at:]
+            self.assertTrue(self.restore(legacy))
+
         def test_dsp2_still_needs_firmware(self):
             with self.assertRaises(EmuError):
                 self.core.load(str(self.dsp2_cart))
