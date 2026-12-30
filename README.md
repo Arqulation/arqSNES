@@ -57,13 +57,19 @@ Light Gun Motion, how the device is held becomes the middle).
 
 Plug in other controllers through the frontend's controller port types, or, in a frontend without
 them (such as the app), the Port 1 and Port 2 Device options: the SNES Mouse or the Super Multitap in
-either port, the NTT Data Keypad (its keys from the keyboard) or the Twin Tap, and the
+either port, the NTT Data Keypad (its keys from the keyboard or on the screen, below) or the Twin Tap, and the
 Super Scope or one or two Justifiers in the second. The guns aim with a light gun, the mouse or the
 right stick, with a touch on the screen aiming and firing wherever it lands, and Light Gun Motion
 adds the device's gyroscope or accelerometer. With the right stick, R is the trigger, L the Super
 Scope's cursor button, Select its turbo and Start its pause. The mouse moves with the mouse, the
 right stick (R and L its buttons) or a drag on the touch screen, where a tap clicks. In the app, a
 click on the picture gives the game the mouse until the menu opens.
+
+With an NTT Data Keypad plugged in, L3 (the left stick pressed) opens its keys on the screen, over the
+bottom of the picture, and closes them again (On-Screen Keyboard). The D-pad or either stick moves, A,
+L2 or R2 presses a key, X is C, Start is A, and Y holds a key down until it's pressed again. On a touch
+screen, touch the keys. The game doesn't get that pad meanwhile, so the page buttons, B and A are there
+too. L3 isn't turbo L for that player.
 
 ## Options
 
@@ -104,7 +110,9 @@ with Layer Selection or Channel Selection on.
 | | Game Boy Volume, MSU-1 Volume, Voice 1 to 8 Volume | 100%, 0% to 90% in tenths |
 | | Channel Selection | Off, On (shows the switches below; Off plays everything) |
 | | Game Boy, MSU-1, Voice 1 to 8 | On, Off (a channel keeps its volume for when it's back on) |
-| Input | Turbo Buttons | Off, A, B, X, Y, A and B, X and Y, all four |
+| Input | On-Screen Keyboard (with an NTT Data Keypad) | On, Off |
+| | Turbo Buttons | Off, A, B, X, Y, A and B, X and Y, all four |
+| | On-Screen Keyboard (with an NTT Data Keypad plugged in) | On, Off |
 | | Turbo Button Period (A, B, X, Y) | 4 frames, 2 to 60 frames |
 | | Turbo L and R Period (L3, R3) | 4 frames, 2 to 60 frames |
 | | Right Stick Turbo | On, Off |
@@ -221,8 +229,8 @@ Controllers work too, one per player, up to four, with ROCKNIX's hotkeys held wi
 or Select on a controller without one): Start twice quits (the second held a second), A pauses, R
 and L save and load a state, R2 turns fast-forward on or off, L2 rewinds, X opens the menu, Y shows
 the frame rate and B takes a screenshot. The app has no mouse device or keyboard keys for the core:
-the SNES Mouse and the guns move with the right stick or a touch, and the NTT Data Keypad needs
-RetroArch. The subsystems are RetroArch's too.
+the SNES Mouse and the guns move with the right stick or a touch, and the NTT Data Keypad's keys are
+pressed on the screen. The subsystems are RetroArch's.
 
 ### Menu
 

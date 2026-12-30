@@ -7,6 +7,7 @@
 #include "composite.h"
 #include "files.h"
 #include "options.h"
+#include "osk.h"
 #include "chips/sgb.h"
 #include "inplace.h"
 #ifdef ARQ_SNES_HW
@@ -705,8 +706,40 @@ u16 inputPoll(int pad) {
 	return held[playerOf[pad]];
 }
 
+// The NTT Data Keypad on the screen, for a player without a keyboard (Arqulators' osk.h). The keys are
+// where the Famicom's network controller has them, with the pad's buttons its programs use most in a row
+// below, as the game doesn't get the pad while this is open: its page buttons, B, and A, which runs things.
+enum { OSK_KEY, OSK_BUTTON };
+static const struct OskKey keypadKeys[] = {
+	{ "1", 0, 0, 2, OSK_KEY, 1 }, { "2", 0, 2, 2, OSK_KEY, 2 }, { "3", 0, 4, 2, OSK_KEY, 3 },
+	{ "*", 0, 6, 2, OSK_KEY, KEY_STAR }, { "C", 0, 8, 2, OSK_KEY, KEY_CLEAR },
+	{ "4", 1, 0, 2, OSK_KEY, 4 }, { "5", 1, 2, 2, OSK_KEY, 5 }, { "6", 1, 4, 2, OSK_KEY, 6 },
+	{ "#", 1, 6, 2, OSK_KEY, KEY_POUND }, { ".", 1, 8, 2, OSK_KEY, KEY_POINT },
+	{ "7", 2, 0, 2, OSK_KEY, 7 }, { "8", 2, 2, 2, OSK_KEY, 8 }, { "9", 2, 4, 2, OSK_KEY, 9 },
+	{ "0", 2, 6, 2, OSK_KEY, 0 }, { "END", 2, 8, 2, OSK_KEY, KEY_END },
+	{ "PREV", 3, 0, 3, OSK_BUTTON, RETRO_DEVICE_ID_JOYPAD_SELECT }, { "NEXT", 3, 3, 3, OSK_BUTTON, RETRO_DEVICE_ID_JOYPAD_START },
+	{ "B", 3, 6, 2, OSK_BUTTON, RETRO_DEVICE_ID_JOYPAD_B }, { "A", 3, 8, 2, OSK_BUTTON, RETRO_DEVICE_ID_JOYPAD_A },
+};
+static const struct OskPage keypadPage = { "KEYPAD", keypadKeys, sizeof(keypadKeys) / sizeof(*keypadKeys), "C", "A" };
+static bool oskWanted = true;
+
+// The port with the keypad on the screen: the first that has one plugged in, or -1.
+static int keypadPort(void) {
+	return inputDevice[0] == DEVICE_KEYPAD ? 0 : inputDevice[1] == DEVICE_KEYPAD ? 1 : -1;
+}
+
+static bool keypadOf(unsigned player) {
+	int port = keypadPort();
+	return oskHas() && player == (port == 1 && inputDevice[0] == DEVICE_MULTITAP ? 4u : (unsigned) port);
+}
+
+static void offerKeypad(void) {
+	static const struct OskPage* const pages[] = { &keypadPage };
+	oskUse(pages, oskWanted && keypadPort() >= 0 ? 1 : 0);
+}
+
 // The keypad's keys from the keyboard: the digits, * # and . from either part of it, Backspace or
-// Delete for C, Enter for End.
+// Delete for C, Enter for End. The keys pressed on the screen are held too.
 u16 inputPollKeys(int port) {
 	static const struct {
 		u16 key, pad;
@@ -722,6 +755,9 @@ u16 inputPollKeys(int port) {
 	for (size_t n = 0; n < sizeof(keys) / sizeof(*keys); ++n) {
 		if (inputState(playerOf[port], RETRO_DEVICE_KEYBOARD, 0, keys[n].key) ||
 		    inputState(playerOf[port], RETRO_DEVICE_KEYBOARD, 0, keys[n].pad)) {
+			held |= 1 << keys[n].bit;
+		}
+		if (port == keypadPort() && oskHeld(OSK_KEY, keys[n].bit)) {
 			held |= 1 << keys[n].bit;
 		}
 	}
@@ -995,7 +1031,7 @@ static void aimGun(int gun) {
 		other = false;
 	}
 	// A touch aims there and fires.
-	if (!gun && inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
+	if (!gun && !oskOpen() && inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
 		touchX = inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X);
 		touchY = inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y);
 		touchFrames = 30;
@@ -1036,7 +1072,7 @@ static void moveMouse(int port) {
 	mouseSub[port][1] += panStep(sy, speed);
 	if (port == 0 || inputDevice[0] != DEVICE_MOUSE) {
 		struct Area area = shownArea();
-		bool pressed = inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED);
+		bool pressed = !oskOpen() && inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED);
 		int tx = inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X);
 		int ty = inputState(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y);
 		if (pressed && touchHeld) {
@@ -1075,14 +1111,15 @@ static bool aiming(void) {
 }
 
 // L3 and R3 are L and R with turbo, and the right stick (Right Stick Turbo) A, B, X and Y with turbo,
-// each pushed toward where it sits on the pad, unless the stick aims a gun or the mouse.
+// each pushed toward where it sits on the pad, unless the stick aims a gun or the mouse. L3 opens the
+// keypad on the screen instead for the player who has it.
 static u16 turboHeld(unsigned player) {
 	if (aiming()) {
 		return 0;
 	}
 	int x = turboStick ? rightStick(player, RETRO_DEVICE_ID_ANALOG_X) : 0;
 	int y = turboStick ? rightStick(player, RETRO_DEVICE_ID_ANALOG_Y) : 0;
-	return (u16) (padHeld(player, RETRO_DEVICE_ID_JOYPAD_L3) << RETRO_DEVICE_ID_JOYPAD_L |
+	return (u16) ((!keypadOf(player) && padHeld(player, RETRO_DEVICE_ID_JOYPAD_L3)) << RETRO_DEVICE_ID_JOYPAD_L |
 	              padHeld(player, RETRO_DEVICE_ID_JOYPAD_R3) << RETRO_DEVICE_ID_JOYPAD_R |
 	              (y < -0x4000) << RETRO_DEVICE_ID_JOYPAD_X | (x > 0x4000) << RETRO_DEVICE_ID_JOYPAD_A |
 	              (y > 0x4000) << RETRO_DEVICE_ID_JOYPAD_B | (x < -0x4000) << RETRO_DEVICE_ID_JOYPAD_Y);
@@ -1091,7 +1128,14 @@ static u16 turboHeld(unsigned player) {
 static void readPads(void) {
 	inputPollFrontend();
 	numberPlayers();
-	bool fastForward = !netplaySeen && (padHeld(0, RETRO_DEVICE_ID_JOYPAD_R2) || (!aiming() && padHeld(0, RETRO_DEVICE_ID_JOYPAD_L2)));
+	bool typing = false;
+	if (oskHas()) {
+		unsigned player = playerOf[keypadPort()];
+		oskUpdate(oskButtons(inputState, player, padHeld(player, RETRO_DEVICE_ID_JOYPAD_L3)));
+		// L2 and R2 press its keys.
+		typing = oskTakesPad() && player == 0;
+	}
+	bool fastForward = !netplaySeen && !typing && (padHeld(0, RETRO_DEVICE_ID_JOYPAD_R2) || (!aiming() && padHeld(0, RETRO_DEVICE_ID_JOYPAD_L2)));
 	if (fastForward != fastForwardHeld) {
 		setFastForward(fastForward);
 	}
@@ -1127,6 +1171,12 @@ static void readPads(void) {
 			const u16 leftRight = 1 << RETRO_DEVICE_ID_JOYPAD_LEFT | 1 << RETRO_DEVICE_ID_JOYPAD_RIGHT;
 			buttons &= (buttons & upDown) == upDown ? ~upDown : 0xffff;
 			buttons &= (buttons & leftRight) == leftRight ? ~leftRight : 0xffff;
+		}
+		if (oskTakesPad() && keypadOf(player)) {
+			buttons = 0;
+			for (unsigned id = RETRO_DEVICE_ID_JOYPAD_B; id <= RETRO_DEVICE_ID_JOYPAD_R; ++id) {
+				buttons |= (oskHeld(OSK_BUTTON, id) ? 1 : 0) << id;
+			}
 		}
 		held[player] = buttons & 0xfff;
 	}
@@ -1315,6 +1365,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	PORT_OPTION("1", "SNES Controller", "SNES Mouse", "Super Multitap", "NTT Data Keypad", "Twin Tap", "None", NULL, NULL, NULL),
 	PORT_OPTION("2", "SNES Controller", "SNES Mouse", "Super Multitap", "NTT Data Keypad", "Twin Tap", "None", "Super Scope",
 		"Justifier", "Two Justifiers"),
+	{ "arq_snes_osk", "On-Screen Keyboard", NULL,
+		"L3 opens the NTT Data Keypad's keys on the screen. The D-pad or a stick moves, A, L2 or R2 presses, X is "
+		"C, Start is A and Y holds a key; or touch the keys. L3 isn't turbo L then.",
+		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
 	{ "arq_snes_turbo_buttons", "Turbo Buttons", NULL,
 		"Buttons that repeat while held. L3 and R3 are turbo L and R, and the right stick turbo A, B, X and Y "
 		"(Right Stick Turbo).",
@@ -1460,6 +1514,7 @@ static bool showOptions(void) {
 		{ "arq_snes_sgb_border", !loaded || cart.icd },
 		{ "arq_snes_port1", !portsChosen },
 		{ "arq_snes_port2", !portsChosen },
+		{ "arq_snes_osk", !loaded || keypadPort() >= 0 },
 		{ "arq_snes_layer_bg1", layers },
 		{ "arq_snes_layer_bg2", layers },
 		{ "arq_snes_layer_bg3", layers },
@@ -1769,10 +1824,15 @@ static void giveDescriptors(void) {
 			ADD(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "D-Pad Left / D-Pad Right");
 			ADD(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "D-Pad Up / D-Pad Down");
 		}
+		if (keypadOf(port)) {
+			ADD(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "On-Screen Keyboard");
+		}
 		if (aimed) {
 			continue;
 		}
-		ADD(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "Turbo L");
+		if (!keypadOf(port)) {
+			ADD(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "Turbo L");
+		}
 		ADD(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "Turbo R");
 		if (turboStick) {
 			ADD(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Turbo Y (Left) / Turbo A (Right)");
@@ -1797,6 +1857,7 @@ static void setPortDevice(unsigned port, unsigned device) {
 	case DEVICE_LR_JUSTIFIERS: inputSetDevice(port, DEVICE_JUSTIFIERS); break;
 	default: inputSetDevice(port, DEVICE_PAD); break;
 	}
+	offerKeypad();
 	if (loaded) {
 		giveDescriptors();
 	}
@@ -1812,6 +1873,14 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 }
 
 static void readPortOptions(void) {
+	bool wanted = !optionIs(environment, "arq_snes_osk", "Off");
+	if (wanted != oskWanted) {
+		oskWanted = wanted;
+		offerKeypad();
+		if (loaded) {
+			giveDescriptors();
+		}
+	}
 	for (unsigned port = 0; port < 2 && !portsChosen; ++port) {
 		const char* name = optionValue(environment, port ? "arq_snes_port2" : "arq_snes_port1");
 		for (int n = 0; name && n < (port ? 9 : 6); ++n) {
@@ -1906,6 +1975,28 @@ static bool skipThisFrame(void) {
 	return skip;
 }
 
+// The part of a picture shown with the keypad over its bottom: in a picture of its own, as the console's may
+// be given again.
+static const u16* withKeypad(const u16* picture, u32* pitch, const struct Shown* part) {
+	static u16* drawn;
+	static size_t room;
+	size_t size = (size_t) part->width * part->height;
+	if (size > room) {
+		free(drawn);
+		drawn = malloc(size * sizeof(u16));
+		room = drawn ? size : 0;
+	}
+	if (!drawn) {
+		return picture;
+	}
+	for (u32 row = 0; row < part->height; ++row) {
+		memcpy(&drawn[row * part->width], &picture[row * *pitch], part->width * sizeof(u16));
+	}
+	oskDraw(drawn, part->width, part->width, part->height);
+	*pitch = part->width;
+	return drawn;
+}
+
 void retro_run(void) {
 	bool updated = false;
 	if (environment(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -1938,10 +2029,10 @@ void retro_run(void) {
 	sinceState += sinceState < 2;
 #ifdef ARQ_SNES_HW
 	// Fast mode's lines go to the GPU unless the CPU has to make the picture (for the filter, crosshairs,
-	// HD mode 7 or widescreen).
+	// the keypad on the screen, HD mode 7 or widescreen).
 	gpuPicture = false;
 	if (gpuOn()) {
-		gpuFrameStart(!filter && !(inputGuns && crosshair) && ppuHdScale < 2 && !ppuWide);
+		gpuFrameStart(!filter && !(inputGuns && crosshair) && !oskOpen() && ppuHdScale < 2 && !ppuWide);
 	}
 #endif
 
@@ -1974,7 +2065,11 @@ void retro_run(void) {
 			const u16* picture = shown ? shown : output;
 			u32 pitch = shown ? shownPitch : OUTPUT_WIDTH;
 			if (outputReady) {
-				gpuShowPicture(picture + part.y * pitch + part.x, pitch, part.width, part.height);
+				picture += part.y * pitch + part.x;
+				if (oskOpen()) {
+					picture = withKeypad(picture, &pitch, &part);
+				}
+				gpuShowPicture(picture, pitch, part.width, part.height);
 			}
 			videoRefresh(outputReady ? RETRO_HW_FRAME_BUFFER_VALID : NULL, part.width, part.height, 0);
 		}
@@ -1982,8 +2077,8 @@ void retro_run(void) {
 #endif
 	{
 		// The filter runs on the CPU, or on the app's GPU with the standalone app's Vulkan or OpenGL driver.
-		// It stays on the CPU if crosshairs go over the filtered picture.
-		bool const gpuFiltered = filter && compositeGpu && !(inputGuns && crosshair);
+		// It stays on the CPU if crosshairs or the keypad go over the filtered picture.
+		bool const gpuFiltered = filter && compositeGpu && !(inputGuns && crosshair) && !oskOpen();
 		if (outputReady) {
 			if (filter && !gpuFiltered) {
 				filterFrame();
@@ -2002,7 +2097,11 @@ void retro_run(void) {
 			giveComposite(gpuFiltered, &part);
 		}
 		u32 pitch = shown ? shownPitch : OUTPUT_WIDTH;
-		videoRefresh(picture ? picture + part.y * pitch + part.x : NULL, part.width, part.height, pitch * sizeof(u16));
+		picture = picture ? picture + part.y * pitch + part.x : NULL;
+		if (picture && oskOpen()) {
+			picture = withKeypad(picture, &pitch, &part);
+		}
+		videoRefresh(picture, part.width, part.height, pitch * sizeof(u16));
 	}
 	if (soundCount && (av & RETRO_AV_ENABLE_AUDIO)) {
 		audioBatch(sound, soundCount);
@@ -2019,13 +2118,19 @@ void retro_run(void) {
 }
 
 size_t retro_serialize_size(void) {
-	return loaded ? stateSize() : 0;
+	// The keypad on the screen comes after the console's part. A state from before it, up to 1.5.1, loads
+	// with it closed.
+	return loaded ? stateSize() + OSK_STATE_SIZE : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
 	checkNetplay();
 	sinceState = 0;
-	return loaded && stateSave(data, size);
+	if (!loaded || size < stateSize() + OSK_STATE_SIZE || !stateSave(data, size)) {
+		return false;
+	}
+	oskSave((u8*) data + stateSize());
+	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
@@ -2034,6 +2139,10 @@ bool retro_unserialize(const void* data, size_t size) {
 	// A state loaded before the first frame has the clocks the files would have set.
 	rtcApplied = true;
 	bool done = loaded && stateLoad(data, size);
+	if (done) {
+		size_t at = stateSize();
+		oskLoad((const u8*) data + (size > at ? at : 0), size > at ? size - at : 0);
+	}
 #ifdef ARQ_SNES_HW
 	gpuNextPicture();
 #endif
@@ -2599,6 +2708,9 @@ void retro_unload_game(void) {
 	packKept = NULL;
 	loaded = false;
 	cheatReset();
+	// The next game's keypad starts closed.
+	oskUse(NULL, 0);
+	offerKeypad();
 	free(game);
 	game = NULL;
 	free(hdPictures);
