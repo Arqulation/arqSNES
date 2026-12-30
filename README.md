@@ -11,10 +11,11 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
 
 ## Legal
 
-- **Your own games.** arqSNES comes with no games or firmware and doesn't download any. Play only
-  games you own, dumped from your own cartridges or bought legally.
-- **Nothing is shared in netplay.** Each player needs their own copy of the game and of any firmware
-  it needs.
+- **Your own games.** arqSNES comes with open reliaBIOS firmware for the DSP-1 and DSP-1B. It comes
+  with no games and doesn't download games or firmware. Play only games you own, dumped from your
+  own cartridges or bought legally.
+- **Netplay.** Each player needs the same game and, for games that use firmware, the same firmware
+  bytes. For DSP-1 games, everyone can use the same version of the built-in firmware.
 - **Not Nintendo.** arqSNES is an independent project, not affiliated with or endorsed by Nintendo.
   Super Nintendo, Super Famicom, Satellaview, Sufami Turbo and Super Game Boy are trademarks of
   Nintendo.
@@ -23,11 +24,11 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
 
 - Cartridges on plain boards (LoROM, HiROM and their extended forms, with or without save RAM), and
   on boards with an NEC DSP (DSP-1 to DSP-4, ST010, ST011), an SA-1, a Super FX, an S-DD1, an OBC1,
-  a Cx4, an SPC7110 or an ST018, and with the Epson or Sharp real-time clock. Games with a DSP or the
-  ST018 need its firmware (`dsp1.rom`, `dsp1b.rom`, `st010.rom`, `st018.rom` and so on, or the
-  `.program.rom` and `.data.rom` halves) in the system folder, unless the dump carries it. The Cx4
-  needs no file: its data ROM is tables of reciprocals, square roots and trigonometry, which the core
-  works out.
+  a Cx4, an SPC7110 or an ST018, and with the Epson or Sharp real-time clock. DSP-1 and DSP-1B games
+  can use the built-in reliaBIOS firmware. Firmware at the end of the game file takes precedence,
+  followed by `dsp1.rom` or `dsp1b.rom` in the system folder, then the `.program.rom` and `.data.rom`
+  halves. DSP-2 through DSP-4, ST010, ST011 and ST018 still need their own firmware. The core computes
+  the Cx4's data ROM tables, so the Cx4 needs no file.
 - BS-X memory packs (`.bs`, with `BS-X.bin`), in the BS-X cartridge with its receiver, and on their
   own boards.
 - Sufami Turbo cartridges (`.st`, with `STBIOS.bin`).
@@ -40,6 +41,10 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
   Turbo's slot B, a memory pack in a slotted cartridge, or a chosen Game Boy game in a Super Game Boy
   cartridge.
 - IPS, UPS and BPS patches beside the game, which RetroArch and the app apply.
+
+A DSP save state resumes the chip at the saved program address with the firmware currently in use.
+Keep the same firmware when loading a state. If you switch firmware, start the game again and use
+the game's own save.
 
 ## Controls
 
@@ -244,8 +249,8 @@ system.
 
 The app's settings are in `~/.config/arq_snes/frontend.cfg`, the core's options in
 `~/.config/arq_snes/arq_snes.cfg` and the recent games in `~/.config/arq_snes/recent.txt`. Firmware
-goes in `~/.config/arq_snes/system`, and saves, states, screenshots and cheats in
-`~/.local/share/arq_snes`. On ROCKNIX, the app follows ROCKNIX's other standalone emulators: firmware
+goes in `~/.config/arq_snes/system`, including optional DSP-1 and DSP-1B overrides. Saves, states,
+screenshots and cheats go in `~/.local/share/arq_snes`. On ROCKNIX, the app follows ROCKNIX's other standalone emulators: firmware
 comes from `roms/bios`, saves sit beside the games, and states and screenshots go in
 `roms/savestates` and `roms/screenshots`. Saves and Folders in the app's settings changes each of
 these.
@@ -258,3 +263,5 @@ GPL-2.0-or-later; see [LICENSE](LICENSE). The code ported from ares keeps ares's
 [LICENSES/ISC-ares.txt](LICENSES/ISC-ares.txt). Arqulators' `gb/` is arqGBA's Game Boy core,
 GPL-2.0-or-later, with SameBoy's notice for the parts that follow it in
 [LICENSES/SameBoy.txt](LICENSES/SameBoy.txt). The app's own licenses are in `arqulators/`.
+
+The built-in DSP-1 firmware is MPL-2.0. Its source and refresh instructions are in [bios/README.md](bios/README.md).
