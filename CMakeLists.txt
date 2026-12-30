@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.13)
 project(arqSNES C)
 
+# A Mac builds for the other kind of Mac too: the processor asked for, not this one's (one at a time)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+	set(CMAKE_SYSTEM_PROCESSOR ${CMAKE_OSX_ARCHITECTURES})
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -133,7 +138,10 @@ add_library(arq_snes_libretro SHARED libretro/libretro.c)
 target_include_directories(arq_snes_libretro PRIVATE src)
 target_link_libraries(arq_snes_libretro arq_snes arqulators-libretro arqulators-zip m)
 set_target_properties(arq_snes_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
-if(NOT APPLE AND NOT WIN32)
+if(APPLE)
+	# Apple's linker has no version script; it exports by name and refuses undefined names by itself
+	target_link_options(arq_snes_libretro PRIVATE -Wl,-exported_symbol,_retro_*)
+elseif(NOT WIN32)
 	target_link_options(arq_snes_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 endif()
 # Renderer set to OpenGL or Vulkan (libretro/gpu.c) draws Fast mode's lines on the frontend's GPU and hands
