@@ -46,12 +46,14 @@ static BusReader readers[256];
 
 // Pages with a cheat code go through the last handler: a read to the page's own and then the cheats, a
 // write to the page's own. Other pages are as they are.
-enum { CHEAT_PAGES = 512 };
+// A code is on two pages, one in each half of the banks.
+enum { CHEAT_PAGES = CHEATS_MAX * 2 };
 static struct {
 	u32 page;
 	struct Page was;
 } hooked[CHEAT_PAGES];
 static u32 hookedCount;
+static u16 hookOf[0x10000];
 
 static BusWriter writers[256];
 static u32 handlers;
@@ -339,17 +341,21 @@ u8 busRead(u32 address, u8 data) {
 	return readers[mixed->id[address & 0xff]](mixed->target[address & 0xff], data);
 }
 
+// Which hooked page this is, or hookedCount for one that isn't. What hookOf holds for other pages may be old.
+static u32 hookAt(u32 page) {
+	u32 i = hookOf[page];
+	return i < hookedCount && hooked[i].page == page ? i : hookedCount;
+}
+
 static u8 readCheat(u32 address, u8 data) {
-	for (u32 i = 0; i < hookedCount; ++i) {
-		if (hooked[i].page == address >> 8) {
-			const struct Page* page = &hooked[i].was;
-			if (!page->mixed) {
-				data = readers[page->id](page->base + (address & 0xff), data);
-			} else {
-				const struct MixedPage* mixed = &mixedPages[page->base];
-				data = readers[mixed->id[address & 0xff]](mixed->target[address & 0xff], data);
-			}
-			break;
+	u32 i = hookAt(address >> 8 & 0xffff);
+	if (i < hookedCount) {
+		const struct Page* page = &hooked[i].was;
+		if (!page->mixed) {
+			data = readers[page->id](page->base + (address & 0xff), data);
+		} else {
+			const struct MixedPage* mixed = &mixedPages[page->base];
+			data = readers[mixed->id[address & 0xff]](mixed->target[address & 0xff], data);
 		}
 	}
 	return cheatRead(address, data);
@@ -357,17 +363,16 @@ static u8 readCheat(u32 address, u8 data) {
 
 // A write to such a page goes to the page's own writer: a code may be for memory the game writes.
 static void writeCheat(u32 address, u8 data) {
-	for (u32 i = 0; i < hookedCount; ++i) {
-		if (hooked[i].page == address >> 8) {
-			const struct Page* page = &hooked[i].was;
-			if (!page->mixed) {
-				writers[page->id](page->base + (address & 0xff), data);
-			} else {
-				const struct MixedPage* mixed = &mixedPages[page->base];
-				writers[mixed->id[address & 0xff]](mixed->target[address & 0xff], data);
-			}
-			return;
-		}
+	u32 i = hookAt(address >> 8 & 0xffff);
+	if (i == hookedCount) {
+		return;
+	}
+	const struct Page* page = &hooked[i].was;
+	if (!page->mixed) {
+		writers[page->id](page->base + (address & 0xff), data);
+	} else {
+		const struct MixedPage* mixed = &mixedPages[page->base];
+		writers[mixed->id[address & 0xff]](mixed->target[address & 0xff], data);
 	}
 }
 
@@ -379,6 +384,7 @@ void busCheat(u32 page) {
 	if (hookedCount == CHEAT_PAGES) {
 		return;
 	}
+	hookOf[page] = (u16) hookedCount;
 	hooked[hookedCount].page = page;
 	hooked[hookedCount].was = pages[page];
 	busDirectPages[page] = NULL;
@@ -399,10 +405,9 @@ void busCheat(u32 page) {
 
 BusReader busReaderAt(u32 address, u32* target) {
 	const struct Page* page = &pages[address >> 8 & 0xffff];
-	for (u32 i = 0; i < hookedCount; ++i) {
-		if (hooked[i].page == (address >> 8 & 0xffff)) {
-			page = &hooked[i].was;
-		}
+	u32 i = hookAt(address >> 8 & 0xffff);
+	if (i < hookedCount) {
+		page = &hooked[i].was;
 	}
 	if (page->mixed) {
 		const struct MixedPage* mixed = &mixedPages[page->base];

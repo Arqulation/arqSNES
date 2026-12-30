@@ -2047,7 +2047,14 @@ void retro_cheat_reset(void) {
 void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 	(void) index;
 	if (enabled && code) {
+		bool told = cheatsLeftOut();
 		cheatAdd(code);
+		if (cheatsLeftOut() && !told) {
+			char text[96];
+			snprintf(text, sizeof(text), "Too many cheats are on: only the first %d codes work", CHEATS_MAX);
+			struct retro_message message = { text, 300 };
+			environment(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		}
 	}
 }
 

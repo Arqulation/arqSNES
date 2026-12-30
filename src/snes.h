@@ -526,6 +526,10 @@ extern const u8* busDirectPages[0x10000];
 // Cheat codes (Game Genie, Pro Action Replay, "address:value"), joined by '+'; false if none was one.
 bool cheatAdd(const char* text);
 void cheatReset(void);
+// The most codes that can be on at once (the longest public list has about 10,000), and whether some were
+// left out for want of room since the last cheatReset.
+enum { CHEATS_MAX = 16384 };
+bool cheatsLeftOut(void);
 // A read of a page with a code that gives a value for reads, the pages hooked to it on the bus again
 // once it is rebuilt, and the work RAM codes written as a frame begins.
 u8 cheatRead(u32 address, u8 data);

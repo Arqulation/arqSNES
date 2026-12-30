@@ -16,17 +16,25 @@
 // changes its byte instead, as the codes made for emulators expect. "address:value" and "address=value"
 // are taken as Pro Action Replay codes, and several codes can be joined by '+'.
 
-enum { CHEATS_MAX = 256 };
-
 struct Cheat {
 	u32 address;
 	u8 value;
 	bool everyFrame;
 	bool inRom;
+	// The next code on the same page, plus one.
+	u16 next;
 };
 
 static struct Cheat cheats[CHEATS_MAX];
 static int cheatCount;
+// A code found the list full.
+static bool leftOut;
+
+// The codes that give a value for reads, by the page they are on (in either half of the banks): its first
+// and last, plus one, so a read looks only at its own page's.
+static struct {
+	u16 first, last;
+} onPage[0x8000];
 
 // The ROM's bytes changed by codes, as they were.
 static struct {
@@ -90,12 +98,20 @@ void cheatRomMoved(void) {
 	}
 }
 
+bool cheatsLeftOut(void) {
+	return leftOut;
+}
+
 void cheatReset(void) {
 	if (patchedCount) {
 		romRestore();
 		romChanged();
 	}
+	if (cheatCount) {
+		memset(onPage, 0, sizeof(onPage));
+	}
 	cheatCount = 0;
+	leftOut = false;
 	busCheatsOff();
 }
 
@@ -151,17 +167,25 @@ static bool sa1Iram(u32 address) {
 
 static void add(u32 address, u8 value, bool actionReplay) {
 	if (cheatCount == CHEATS_MAX) {
+		leftOut = true;
 		return;
 	}
 	address &= 0xffffff;
 	bool everyFrame = actionReplay && (workRam(address) || sa1Bwram(address) || sa1Iram(address));
 	u32 place;
 	bool inRom = !everyFrame && sharedRom(address, &place);
-	cheats[cheatCount++] = (struct Cheat) { address, value, everyFrame, inRom };
+	cheats[cheatCount++] = (struct Cheat) { address, value, everyFrame, inRom, 0 };
 	if (inRom) {
 		romPatch(&cheats[cheatCount - 1]);
 		romChanged();
 	} else if (!everyFrame) {
+		u32 page = address >> 8 & 0x7fff;
+		if (onPage[page].last) {
+			cheats[onPage[page].last - 1].next = (u16) cheatCount;
+		} else {
+			onPage[page].first = (u16) cheatCount;
+		}
+		onPage[page].last = (u16) cheatCount;
 		// A cartridge address reads the same in either half of the banks.
 		busCheat(address >> 8);
 		busCheat((address ^ 0x800000) >> 8);
@@ -273,10 +297,9 @@ bool cheatAdd(const char* text) {
 }
 
 u8 cheatRead(u32 address, u8 data) {
-	for (int i = 0; i < cheatCount; ++i) {
-		const struct Cheat* c = &cheats[i];
-		if (!c->everyFrame && !c->inRom && (c->address == address || (c->address ^ 0x800000) == address)) {
-			return c->value;
+	for (u32 n = onPage[address >> 8 & 0x7fff].first; n; n = cheats[n - 1].next) {
+		if (!((cheats[n - 1].address ^ address) & 0x7fffff)) {
+			return cheats[n - 1].value;
 		}
 	}
 	return data;
