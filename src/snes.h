@@ -569,6 +569,7 @@ struct Cart {
 	char missing[64];
 	bool necdsp;
 	u8 necdspDigest[32];
+	u32 necdspCrc;
 	bool sa1;
 	bool gsu;
 	bool sdd1;

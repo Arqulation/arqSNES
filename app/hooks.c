@@ -5,6 +5,7 @@
 
 #include "app-hooks.h"
 #include "rc_consoles.h"
+#include "snes.h"
 
 #include <string.h>
 
@@ -27,9 +28,15 @@ static void start(void) {
 bool compositePictureDrawGfx(SDL_Rect to);
 void compositeStop(void);
 
+static uint32_t firmwareCrc(const char** name) {
+	*name = "NEC DSP firmware";
+	return cart.necdspCrc;
+}
+
 const struct AppHooks appHooks = {
 	.start = start,
 	.pictureDrawGfx = compositePictureDrawGfx,
 	.rendererGoing = compositeStop,
+	.firmwareCrc = firmwareCrc,
 	.cheevosConsole = cheevosConsole,
 };

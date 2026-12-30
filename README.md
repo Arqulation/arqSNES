@@ -45,7 +45,8 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
 New NEC DSP save states record the firmware in use. Use the same firmware when loading a state.
 Older states load with the firmware currently selected for the game. If you switch firmware, start
 the game again and use the game's own save. During rollback, the core also checks the firmware on
-incoming states. All players should agree on their firmware before connecting.
+incoming states. The standalone app checks the NEC DSP firmware when joining another arqSNES
+standalone app. Other frontends should use matching firmware before connecting.
 
 ## Controls
 
