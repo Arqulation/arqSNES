@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check the DSP firmware loader with reliaBIOS's generated SNES test cart."""
+"""Check the DSP firmware loader with reliaBIOS's generated SNES test cart.
+
+Usage: tests/dsp-firmware.py RELIABIOS CORE
+
+RELIABIOS is a checkout of reliaBIOS that includes the test cartridge (testcarts/snesdsp), which this
+repository doesn't have. The expected answers and the Python modules that run the core come from there.
+The version bios/dsp1.c was made from is in bios/dsp1-source/source.toml. ca65 and ld65 (cc65) must be on
+PATH to build the cartridge. CORE is arq_snes_libretro built for this computer. No game or original
+firmware is needed.
+"""
 import argparse
 import ctypes
 from pathlib import Path
@@ -163,7 +172,7 @@ def run_tests(reliabios, core_path):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("reliabios", type=Path)
     parser.add_argument("core", type=Path)
     args = parser.parse_args()
