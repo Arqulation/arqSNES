@@ -462,9 +462,10 @@ int main(int argc, char** argv) {
 	}
 	// FRAMETOP=1: frames end as their last line starts, in every mode.
 	systemFrameAtTop = getenv("FRAMETOP") != NULL;
-	// GSUJIT=0: Fast mode's GSU without its recompiler.
+	// GSUJIT=0: Fast mode's GSU without its blocks; 2: with them as operations.
 	if (getenv("GSUJIT")) {
 		gsuJitEnabled = atoi(getenv("GSUJIT")) != 0;
+		gsuJitNative = atoi(getenv("GSUJIT")) != 2;
 	}
 	// SOUNDLATE=1: Fast mode's sound thread may run into the next frame, as with a frontend that has
 	// sound to spare.

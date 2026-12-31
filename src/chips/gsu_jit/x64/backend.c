@@ -157,7 +157,15 @@ void gsuEmitJumpTo(const void* target) {
 
 // To the slot's block if it was found in this epoch (and for R15 in a, if a >= 0); on, if not, with
 // the slot named.
-void gsuEmitChain(struct JitSlot* slot, int a) {
+void gsuEmitChain(struct JitSlot* slot, int n, int last) {
+	int a = -1;
+	if (last >= 0) {
+		gsuEmitStI(1, GOFF(opcode), (u32) last);
+	}
+	if (n >= 0) {
+		a = 0;
+		gsuEmitLd(2, a, GOFF(r[n]));
+	}
 	xMovI64(&gsuJitE, R11, (u64) (uintptr_t) slot);
 	uint8_t* other = NULL;
 	if (a >= 0) {

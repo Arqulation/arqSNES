@@ -3,10 +3,11 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
-#include "../snes.h"
+#include "gsu_jit-internal.h"
 
 #include <pthread.h>
 #include <sched.h>
+#include <stdlib.h>
 #include <time.h>
 
 // The Super FX: a GSU drawing into the cartridge's RAM, with an instruction cache, ROM and RAM
@@ -18,8 +19,6 @@
 // with a frame on a stack for its return state, its arguments and its locals.
 
 ON_OWN_LINES(struct Gsu, gsu);
-
-enum { SFR_Z = 1, SFR_CY = 2, SFR_S = 3, SFR_OV = 4, SFR_G = 5, SFR_R = 6, SFR_ALT1 = 8, SFR_ALT2 = 9, SFR_B = 12, SFR_IRQ = 15 };
 
 // Fast mode's recompiled blocks are dropped when the code cache or the settings they were made for
 // change (gsu_jit.inc).
@@ -794,7 +793,7 @@ static void gsuRunBalanced(void) {
 		// the ROM.
 		if ((u16) (pc - gsu.cbr) >= 512 && gsu.pbr > 0x5f) {
 			gsuJitPass();
-		} else if (GSU_JIT && systemFast && gsuJitEnabled && !written && !gsu.sreg && !gsu.dreg &&
+		} else if (systemFast && gsuJitEnabled && !written && !gsu.sreg && !gsu.dreg &&
 		           !(gsu.sfr & (1 << SFR_B | 1 << SFR_ALT1 | 1 << SFR_ALT2))) {
 			gsu.th.clock = clock;
 			gsu.pipeline = pipe;

@@ -165,7 +165,15 @@ void gsuEmitJumpTo(const void* target) {
 	aB(&gsuJitE, target);
 }
 
-void gsuEmitChain(struct JitSlot* slot, int a) {
+void gsuEmitChain(struct JitSlot* slot, int n, int last) {
+	int a = -1;
+	if (last >= 0) {
+		gsuEmitStI(1, GOFF(opcode), (u32) last);
+	}
+	if (n >= 0) {
+		a = 0;
+		gsuEmitLd(2, a, GOFF(r[n]));
+	}
 	aMovImm64(&gsuJitE, J_TMP, (u64) (uintptr_t) slot);
 	uint8_t* other = NULL;
 	if (a >= 0) {
