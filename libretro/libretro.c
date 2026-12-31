@@ -1258,6 +1258,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_snes_region", "Region", NULL,
 		"NTSC (60 fps) or PAL (50 fps). Auto follows the game's header. Changing it restarts the game.",
 		NULL, "system", { { "Auto", NULL }, { "NTSC", NULL }, { "PAL", NULL }, { NULL, NULL } }, "Auto" },
+	{ "arq_snes_dsp1_firmware", "DSP-1 Firmware", NULL,
+		"Your dsp1.rom or dsp1b.rom from the system folder, with the built-in firmware as the backup when there is "
+		"none, or always the built-in one. In netplay everyone needs the same. Applies on Restart.",
+		NULL, "system", { { "Your File, Else Built-In", NULL }, { "Built-In", NULL }, { NULL, NULL } }, "Your File, Else Built-In" },
 	{ "arq_snes_cpu_clock", "CPU Clock", NULL,
 		"Above 100%: less slowdown. Above 200%: some games don't start.",
 		NULL, "system", CLOCK_VALUES, "100%" },
@@ -1498,6 +1502,7 @@ static bool showOptions(void) {
 		{ "arq_snes_widescreen", !optionIs(environment, "arq_snes_mode", "Exact") },
 		{ "arq_snes_widescreen_layers", wide },
 		{ "arq_snes_widescreen_sprites", wide },
+		{ "arq_snes_dsp1_firmware", !loaded || cart.dsp1Choice },
 		{ "arq_snes_superfx_clock", !loaded || cart.gsu },
 		{ "arq_snes_sa1_clock", !loaded || cart.sa1 },
 		{ "arq_snes_gun_aim", guns },
@@ -1892,8 +1897,15 @@ static void readPortOptions(void) {
 	}
 }
 
+// Read as a game starts and on Restart.
+static void readDsp1Option(void) {
+	cartDsp1BuiltIn = optionIs(environment, "arq_snes_dsp1_firmware", "Built-In");
+}
+
 void retro_reset(void) {
 	if (loaded) {
+		readDsp1Option();
+		cartDsp1Reload();
 		systemPower(true);
 	}
 #ifdef ARQ_SNES_HW
@@ -2551,6 +2563,7 @@ bool retro_load_game(const struct retro_game_info* info) {
 	askRenderer();
 	// The Super Game Boy's Game Boy starts as the option has it, generating no code when it's Off.
 	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));
+	readDsp1Option();
 
 	// Its codes come off before the game they changed goes.
 	cheatReset();
@@ -2639,6 +2652,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 	}
 	askRenderer();
 	sgbSetRecompiler(optionIs(environment, "arq_snes_sgb_recompiler", "On"));
+	readDsp1Option();
 	free(game);
 	game = NULL;
 	size_t size = 0;

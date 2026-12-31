@@ -570,6 +570,8 @@ struct Cart {
 	bool necdsp;
 	u8 necdspDigest[32];
 	u32 necdspCrc;
+	// A DSP-1 or DSP-1B whose firmware the dump doesn't carry: cartDsp1BuiltIn chooses.
+	bool dsp1Choice;
 	bool sa1;
 	bool gsu;
 	bool sdd1;
@@ -598,6 +600,10 @@ extern struct Cart cart;
 // Works out the board from the game's header. False if it is no game, if its board needs what this
 // core hasn't got (cart.missing says what), or if its firmware isn't to be had.
 bool cartLoad(const u8* rom, u32 size);
+// The DSP-1's built-in firmware even where the frontend has a file; else it is the backup for when
+// there is none. Set before cartLoad, or before a reset with cartDsp1Reload.
+extern bool cartDsp1BuiltIn;
+void cartDsp1Reload(void);
 void cartPower(bool reset);
 // Brings the cartridge's processors up to the CPU's clock.
 void cartSync(void);

@@ -27,8 +27,9 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
   a Cx4, an SPC7110 or an ST018, and with the Epson or Sharp real-time clock. DSP-1 and DSP-1B games
   can use the built-in reliaBIOS firmware. Firmware at the end of the game file takes precedence,
   followed by `dsp1.rom` or `dsp1b.rom` in the system folder, then the `.program.rom` and `.data.rom`
-  halves. DSP-2 through DSP-4, ST010, ST011 and ST018 still need their own firmware. The core computes
-  the Cx4's data ROM tables, so the Cx4 needs no file.
+  halves; the built-in one is the backup when there is none. DSP-1 Firmware on Built-In, in the System
+  options, uses it even where there is a file. DSP-2 through DSP-4, ST010, ST011 and ST018 still need
+  their own firmware. The core computes the Cx4's data ROM tables, so the Cx4 needs no file.
 - BS-X memory packs (`.bs`, with `BS-X.bin`), in the BS-X cartridge with its receiver, and on their
   own boards.
 - Sufami Turbo cartridges (`.st`, with `STBIOS.bin`).
@@ -43,10 +44,11 @@ the others, and states are the same on ARM and x86, so run-ahead and netplay wor
 - IPS, UPS and BPS patches beside the game, which RetroArch and the app apply.
 
 New NEC DSP save states record the firmware in use. Use the same firmware when loading a state.
-Older states load with the firmware currently selected for the game. If you switch firmware, start
-the game again and use the game's own save. During rollback, the core also checks the firmware on
+Older states load with the firmware currently selected for the game. If you switch firmware, restart
+the game and use the game's own save. During rollback, the core also checks the firmware on
 incoming states. The standalone app checks the NEC DSP firmware when joining another arqSNES
-standalone app. Other frontends should use matching firmware before connecting.
+standalone app; when the players' differ, the host can set DSP-1 Firmware to Built-In and the others
+join on it, whatever files they have. Other frontends should use matching firmware before connecting.
 
 ## Controls
 
@@ -94,6 +96,7 @@ with Layer Selection or Channel Selection on.
 | | SA-1 Recompiler (Fast and Balanced, x86-64 and AArch64) | On, Off |
 | | Super Game Boy Recompiler (x86-64, AArch64 and 32-bit ARM) | Off, On |
 | | Region (restarts the game) | Auto (from the header), NTSC, PAL |
+| | DSP-1 Firmware (from the next start or Restart) | Your File, Else Built-In; Built-In |
 | | Power-On RAM | Cleared, Patterned |
 | | CPU Clock, Super FX Clock, SA-1 Clock | 100%, 25% to 400% |
 | Video | Aspect Ratio | Console pixels (8:7), 4:3, Square pixels |
