@@ -57,6 +57,7 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
 	set(CHIP_JIT_SOURCES src/chips/gsu_jit/a64/backend.c src/chips/sa1_jit/a64/backend.c)
 endif()
 add_library(arq_snes STATIC
+	bios/dsp1.c
 	src/bus.c
 	src/cheat.c
 	src/cart.c

@@ -2134,19 +2134,25 @@ bool retro_serialize(void* data, size_t size) {
 }
 
 bool retro_unserialize(const void* data, size_t size) {
+	if (!loaded) {
+		return false;
+	}
+	if (!stateLoad(data, size)) {
+		if (stateFirmwareMismatch(data, size)) {
+			loadError("This state uses different NEC DSP firmware. Use the same firmware to load the state or play online.");
+		}
+		return false;
+	}
 	checkNetplay();
 	sinceState = 0;
 	// A state loaded before the first frame has the clocks the files would have set.
 	rtcApplied = true;
-	bool done = loaded && stateLoad(data, size);
-	if (done) {
-		size_t at = stateSize();
-		oskLoad((const u8*) data + (size > at ? at : 0), size > at ? size - at : 0);
-	}
+	const size_t at = stateTrailerOffset(data);
+	oskLoad((const u8*) data + (size > at ? at : 0), size > at ? size - at : 0);
 #ifdef ARQ_SNES_HW
 	gpuNextPicture();
 #endif
-	return done;
+	return true;
 }
 
 void retro_cheat_reset(void) {

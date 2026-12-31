@@ -16,7 +16,7 @@
 // A state is taken between frames. The canvas is usually clear then, but not after a DMA that ran on
 // into the next frame.
 
-enum { STATE_MAGIC = 0x534e5341, STATE_VERSION = 15 };
+enum { STATE_MAGIC = 0x534e5341, STATE_VERSION = 16 };
 
 struct StateHeader {
 	u32 magic;
@@ -117,10 +117,33 @@ static const u8* getExtra(const u8* in) {
 	return in;
 }
 
-size_t stateSize(void) {
+static size_t statePayloadSize(void) {
 	return sizeof(struct StateHeader) + sizeof(sys) + sizeof(cpu) + sizeof(smp) + sizeof(dsp) + sizeof(ppu) + sizeof(input) +
 		sizeof(necdsp) + sizeof(sa1) + sizeof(gsu) + sizeof(sdd1) + sizeof(obc1) + sizeof(cx4) + sizeof(spc7110) + sizeof(epsonRtc) +
 		sizeof(sharpRtc) + sizeof(st018) + sizeof(mcc) + sizeof(bsmemory) + sizeof(icd) + sizeof(msu1) + sizeof(competition) + sizeof(pirate) + sizeof(satellaview) + cart.ramSize + extraSize() + sizeof(ppuCanvas);
+}
+
+size_t stateSize(void) {
+	return statePayloadSize() + sizeof(cart.necdspDigest);
+}
+
+size_t stateTrailerOffset(const void* loadedState) {
+	struct StateHeader header;
+	memcpy(&header, loadedState, sizeof(header));
+	// The libretro keypad trailer existed in version 15 before the firmware digest.
+	return header.version == 15 ? statePayloadSize() : stateSize();
+}
+
+// Version 16 appends the selected NEC DSP firmware's digest to the existing
+// layout. A zero digest is the identity for a cartridge without an NEC DSP.
+bool stateFirmwareMismatch(const void* data, size_t size) {
+	if (size < sizeof(struct StateHeader)) {
+		return false;
+	}
+	struct StateHeader header;
+	memcpy(&header, data, sizeof(header));
+	return header.magic == STATE_MAGIC && header.version == STATE_VERSION && size >= stateSize() &&
+	       memcmp((const u8*) data + statePayloadSize(), cart.necdspDigest, sizeof(cart.necdspDigest));
 }
 
 #define PUT(object) \
@@ -176,10 +199,14 @@ bool stateSave(void* data, size_t size) {
 	memcpy(out, ppuCanvas, ppu.drawnTo * sizeof(u32));
 	out += ppu.drawnTo * sizeof(u32);
 	memset(out, 0, size - (out - (u8*) data));
+	memcpy((u8*) data + statePayloadSize(), cart.necdspDigest, sizeof(cart.necdspDigest));
 	return true;
 }
 
 bool stateLoad(const void* data, size_t size) {
+	if (stateFirmwareMismatch(data, size)) {
+		return false;
+	}
 	fastPpuFence();
 	smpDrain();
 	gsuSettle();
@@ -202,6 +229,7 @@ bool stateLoad(const void* data, size_t size) {
 	u32 sizes[23];
 	layout(sizes);
 	const bool v13 = header.version == 13, old = v13 || header.version == 14;
+	const bool legacy = old || header.version == 15;
 	const size_t ppuSize = v13 ? offsetof(struct Ppu, framePending) : sizeof(ppu);
 	const size_t inputSize = old ? sizeof(struct OldInput) : sizeof(input);
 	sizes[4] = (u32) ppuSize;
@@ -210,9 +238,9 @@ bool stateLoad(const void* data, size_t size) {
 	// Boy's part a few bytes short (sgbNarrowShortfall), and that part comes last before the canvas:
 	// widened, it loads as one from now.
 	const size_t shortfall = sgbNarrowShortfall();
-	if (shortfall && header.magic == STATE_MAGIC && (header.version == STATE_VERSION || old) && !memcmp(header.sizes, sizes, sizeof(sizes)) &&
+	if (shortfall && header.magic == STATE_MAGIC && legacy && !memcmp(header.sizes, sizes, sizeof(sizes)) &&
 	    header.ramSize == cart.ramSize && header.extraSize == extraSize() - shortfall) {
-		const size_t at = stateSize() - sizeof(ppuCanvas) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize) - shortfall;
+		const size_t at = statePayloadSize() - sizeof(ppuCanvas) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize) - shortfall;
 		if (size < at) {
 			return false;
 		}
@@ -228,9 +256,9 @@ bool stateLoad(const void* data, size_t size) {
 		free(wide);
 		return loaded;
 	}
-	if (header.magic != STATE_MAGIC || (header.version != STATE_VERSION && !old) || memcmp(header.sizes, sizes, sizeof(sizes)) ||
+	if (header.magic != STATE_MAGIC || (header.version != STATE_VERSION && !legacy) || memcmp(header.sizes, sizes, sizeof(sizes)) ||
 	    header.ramSize != cart.ramSize || header.extraSize != extraSize() ||
-	    size < stateSize() - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize)) {
+	    size < (legacy ? statePayloadSize() : stateSize()) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize)) {
 		return false;
 	}
 
@@ -238,7 +266,7 @@ bool stateLoad(const void* data, size_t size) {
 	// one for another cartridge or model, leaving the Game Boy as it was: it goes first, so nothing of
 	// the rest has been taken then. Its part is the last before the canvas.
 	if (sgbStateSize()) {
-		const size_t at = stateSize() - sizeof(ppuCanvas) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize) - sgbStateSize();
+		const size_t at = statePayloadSize() - sizeof(ppuCanvas) - (sizeof(ppu) - ppuSize) - (sizeof(input) - inputSize) - sgbStateSize();
 		if (!sgbStateLoad((const u8*) data + at, sgbStateSize())) {
 			return false;
 		}

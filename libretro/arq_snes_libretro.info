@@ -32,10 +32,10 @@ is_experimental = "false"
 
 # Firmware / BIOS
 firmware_count = 12
-firmware0_desc = "dsp1.rom (DSP-1 firmware, for games with that chip)"
+firmware0_desc = "dsp1.rom (optional override for built-in DSP-1 firmware)"
 firmware0_path = "dsp1.rom"
 firmware0_opt = "true"
-firmware1_desc = "dsp1b.rom (DSP-1B firmware, for games with that chip)"
+firmware1_desc = "dsp1b.rom (optional override for built-in DSP-1B firmware)"
 firmware1_path = "dsp1b.rom"
 firmware1_opt = "true"
 firmware2_desc = "dsp2.rom (DSP-2 firmware, for games with that chip)"
@@ -68,6 +68,6 @@ firmware10_opt = "true"
 firmware11_desc = "sgb1.boot.rom (Super Game Boy boot ROM)"
 firmware11_path = "sgb1.boot.rom"
 firmware11_opt = "true"
-notes = "(!) BS-X.bin (md5): fed4d8242cfbed61343d53d48432aced|(!) STBIOS.bin (md5): d3a44ba7d42a74d3ac58cb9c14c6a5ca|(!) SGB1.sfc (md5): b15ddb15721c657d82c5bab6db982ee9|The DSP and ST files can also be split, as in dsp1.program.rom and dsp1.data.rom.|A dump that carries its firmware needs no file."
+notes = "(!) BS-X.bin (md5): fed4d8242cfbed61343d53d48432aced|(!) STBIOS.bin (md5): d3a44ba7d42a74d3ac58cb9c14c6a5ca|(!) SGB1.sfc (md5): b15ddb15721c657d82c5bab6db982ee9|The DSP and ST files can also be split, as in dsp1.program.rom and dsp1.data.rom.|A dump that carries its firmware needs no file.|DSP-1 and DSP-1B games can use the built-in reliaBIOS firmware."
 
 description = "A Super Nintendo core for ARM and x86 handhelds, ported from ares to C. Exact matches ares's most accurate renderer, Balanced keeps nearly all of that for less, and Fast is the quickest. Has HD Mode 7, widescreen, OpenGL and Vulkan rendering, MSU-1, Satellaview, Sufami Turbo and Super Game Boy."

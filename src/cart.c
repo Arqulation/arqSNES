@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
 #include "snes.h"
+#include "../bios/dsp1.h"
 #include "chips/sgb.h"
 #include "crc32.h"
 #include "sha256.h"
@@ -493,7 +494,8 @@ static const char* stFirmwareName(void) {
 
 // The NEC DSP's firmware: 24-bit program words then 16-bit data words (2048 and 1024 of them for the
 // uPD7725, 16384 and 2048 for the uPD96050), from the end of the dump if it has them there, or from
-// the frontend's "<name>.rom", or "<name>.program.rom" with "<name>.data.rom".
+// the frontend's "<name>.rom", or "<name>.program.rom" with "<name>.data.rom". For the DSP-1
+// and DSP-1B, the built-in reliaBIOS program is the last fallback.
 static bool loadNecdspFirmware(const char* name, u32 programWords, u32 dataWords) {
 	static u8 buffer[0xd000];
 	u32 programSize = programWords * 3;
@@ -514,17 +516,27 @@ static bool loadNecdspFirmware(const char* name, u32 programWords, u32 dataWords
 			found = program && cartFirmware(file, buffer + programSize, dataWords * 2);
 		}
 	}
+	const u8* firmware = buffer;
 	if (!found) {
-		snprintf(cart.missing, sizeof(cart.missing), "%s.rom", name);
-		return false;
+		if (total == DSP1_ROM_SIZE && !strcmp(name, "dsp1")) {
+			firmware = dsp1Rom;
+		} else if (total == DSP1_ROM_SIZE && !strcmp(name, "dsp1b")) {
+			firmware = dsp1bRom;
+		} else {
+			snprintf(cart.missing, sizeof(cart.missing), "%s.rom", name);
+			return false;
+		}
 	}
 
+	arqSha256(firmware, total, cart.necdspDigest);
+	const u32 crc = arqCrc32(firmware, total);
+	cart.necdspCrc = crc ? crc : 1; // The app reserves 0 for no firmware.
 	memset(&necdspFirmware, 0, sizeof(necdspFirmware));
 	for (u32 n = 0; n < programWords; ++n) {
-		necdspFirmware.programROM[n] = buffer[n * 3] | buffer[n * 3 + 1] << 8 | buffer[n * 3 + 2] << 16;
+		necdspFirmware.programROM[n] = firmware[n * 3] | firmware[n * 3 + 1] << 8 | firmware[n * 3 + 2] << 16;
 	}
 	for (u32 n = 0; n < dataWords; ++n) {
-		necdspFirmware.dataROM[n] = buffer[programSize + n * 2] | buffer[programSize + n * 2 + 1] << 8;
+		necdspFirmware.dataROM[n] = firmware[programSize + n * 2] | firmware[programSize + n * 2 + 1] << 8;
 	}
 	return true;
 }
