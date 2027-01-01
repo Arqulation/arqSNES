@@ -696,6 +696,7 @@ static struct {
 	u8 apuSeen[4];
 	u64 apuLast;
 	bool quiet;   // no event in the turn before the one kept, whose DMA or interrupt it would have had
+	u64 turn;     // the length of a turn without one, for as long as the loop goes round the same (0: not known)
 	u8 sa1Count;  // the SA-1's I-RAM and BW-RAM bytes the turn read (sa1WatchCPU)
 	u32 sa1Read[2];
 	bool sa1Status;  // it read the SA-1's status ($2300), when, and when it last read that or $2301
@@ -781,6 +782,7 @@ static void apuPaceTell(void) {
 void cpuFrameStart(void) {
 	clockLeft = 0;
 	wait.valid = false;
+	wait.turn = 0;
 	wait.catches = fastCatches;
 	fastPlan();
 	fastWaitChoose();
@@ -2135,10 +2137,21 @@ static void fastBranch(void) {
 	}
 	const u8* regs = (const u8*) &R + WAIT_FROM;
 	bool quiet = wait.catches == fastCatches;
-	if (wait.valid && wait.quiet && quiet && pc == wait.pc && R.mdr == wait.mdr && !memcmp(regs, wait.regs, WAIT_SIZE) && !cpu.status.interruptPending &&
-	    !cpu.status.dmaActive && !cpu.status.dmaPending && !cpu.status.hdmaPending) {
+	const bool same = wait.valid && pc == wait.pc && R.mdr == wait.mdr && !memcmp(regs, wait.regs, WAIT_SIZE);
+	const bool measured = quiet && wait.quiet;
+	if (!same) {
+		wait.turn = 0;
+	} else if (measured) {
+		wait.turn = cpu.th.clock - wait.clock;
+	}
+	// After an event, a loop that reads only memory (or the GSU's status) goes on at the length it had, once
+	// no interrupt the event brought is on its way. (A handler that wrote anything made the turn unsafe; an
+	// HDMA can write what the loop reads.)
+	const bool settled = measured || (!hvbjoy && !apu && !cpu.status.irqLine && !cpu.status.nmiTransition && !cpu.status.irqTransition && !R.irq &&
+	                                 hdmaKeepsMemory());
+	if (same && settled && wait.turn && !cpu.status.interruptPending && !cpu.status.dmaActive && !cpu.status.dmaPending && !cpu.status.hdmaPending) {
 		bool vblank = hvbjoy && !apu && fastVblankLoop(waitFrom);
-		fastSkipTurns(cpu.th.clock - wait.clock, hvbjoy && !vblank, apu, cpu.th.clock - wait.apuLast, vblank);
+		fastSkipTurns(wait.turn, hvbjoy && !vblank, apu, cpu.th.clock - wait.apuLast, vblank);
 	}
 	wait.valid = true;
 	wait.pc = pc;
