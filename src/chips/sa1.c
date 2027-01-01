@@ -1485,7 +1485,7 @@ static struct {
 	const u32* watch;
 	u32 count;
 	u64 at;
-	// Balanced mode (sa1PollTurns): at is when the S-CPU's reads first see the write, so the start of its
+	// sa1PollTurns: at is when the S-CPU's reads first see the write, so the start of its
 	// instruction is kept; or where the SA-1 stopped short of an instruction (stopped).
 	bool exact, stopped;
 	u64 start;
@@ -1561,8 +1561,9 @@ static void aheadWrite(u32 address) {
 		stop |= byte != WATCH_NONE && byte == ahead.watch[n];
 	}
 	if (stop && ahead.at == ~0ull) {
-		// An instruction's accesses to memory are made at once as it starts, a register's write after its step.
-		ahead.at = !ahead.exact ? sa1.th.clock : reg ? sa1.th.clock + sa1.th.scalar * 2 : ahead.start;
+		// An instruction's accesses to memory are made at once as it starts, a register's write after its step
+		// (in Fast mode at once too).
+		ahead.at = !ahead.exact ? sa1.th.clock : reg && !systemFast ? sa1.th.clock + sa1.th.scalar * 2 : ahead.start;
 	}
 }
 
@@ -1575,7 +1576,7 @@ bool sa1PollReads(u32 address) {
 	return (address & 0x40fffe) == 0x2300 || sa1WatchCPU(address) != WATCH_NONE;
 }
 
-// Balanced mode: how many of turns turns the S-CPU can leave out of a loop that waits for the SA-1, whose
+// Balanced and Fast: how many of turns turns the S-CPU can leave out of a loop that waits for the SA-1, whose
 // last turn made these reads. Each read brings the SA-1 up to it, and nothing else does; as they all
 // stall it alike, it runs to the last of them at once, or until it writes what they can see. A write
 // after a turn's first reads leaves those (hold of them) as they were in the turn that follows; an IRQ it
@@ -2115,6 +2116,7 @@ dispatch:
 		// Fast mode: the instruction at once, through the plain 65816, from a block if it's in one.
 		if (systemFast) {
 			if (!blockRun()) {
+				ahead.start = sa1.th.clock;
 				sa1FastInstruction();
 			}
 			goto main;
