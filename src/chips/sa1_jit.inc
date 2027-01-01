@@ -15,6 +15,7 @@
 
 #include <stddef.h>
 #include <sys/mman.h>
+#include "codemem.h"
 
 // The 65816's register names are macros here; the emitters use some of them.
 #pragma push_macro("R")
@@ -1329,12 +1330,15 @@ static void* jitMake(const struct Block* b) {
 		if (jFailed) {
 			return NULL;
 		}
-		jCode = mmap(NULL, JIT_CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		jCode = mmap(NULL, JIT_CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, CODEMEM_FLAGS, -1, 0);
 		if (jCode == MAP_FAILED) {
 			jCode = NULL;
 			jFailed = true;
 			return NULL;
 		}
+		// Only now that there is memory: without the right to run made code, the switch itself can end
+		// the process.
+		codeMemWrite();
 		sa1JitE = (struct Emitter) { jCode, jCode, jCode + JIT_CODE_SIZE };
 		sa1EmitSyncOutMake();
 		sa1EmitSyncInMake();
@@ -1342,6 +1346,8 @@ static void* jitMake(const struct Block* b) {
 		sa1EmitFlush(jCode, sa1JitE.p);
 		jBlocksStart = jCode + ((sa1JitE.p - jCode + 4095) & ~4095);
 		jStretch(jBlocksStart);
+	} else {
+		codeMemWrite();
 	}
 	if (sa1JitE.end - sa1JitE.p < JIT_BLOCK_MOST || sa1JitAway.end - sa1JitAway.p < JIT_BLOCK_MOST) {
 		uint8_t* next = sa1JitE.start + JIT_STRETCH;
@@ -1500,11 +1506,13 @@ static void* jitMake(const struct Block* b) {
 		sa1JitE.p = start;
 		sa1JitAway.p = awayStart;
 		jFailed = failed;
+		codeMemRun();
 		return NULL;
 	}
 	jFailed = failed;
 	sa1EmitFlush(start, sa1JitE.p);
 	sa1EmitFlush(awayStart, sa1JitAway.p);
+	codeMemRun();
 	return start;
 }
 

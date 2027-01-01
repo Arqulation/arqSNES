@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 // The AArch64 backend of the SA-1 recompiler (sa1_jit.inc).
 #include "../../sa1_jit-internal.h"
+#include "codemem.h"
 
 static const int jv[4] = { 9, 10, 11, 12 };
 #define JB 19
@@ -339,5 +340,5 @@ void sa1EmitEpilogue(void) {
 }
 
 void sa1EmitFlush(uint8_t* start, uint8_t* end) {
-	__builtin___clear_cache((char*) start, (char*) end);
+	codeMemFlush((char*) start, (char*) end);
 }

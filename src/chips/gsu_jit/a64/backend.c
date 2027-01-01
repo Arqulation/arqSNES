@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 // The AArch64 backend of the GSU recompiler (gsu_jit.inc).
 #include "../../gsu_jit-internal.h"
+#include "codemem.h"
 
 // x19 the GSU, x20 its clock, x21 the clock it runs up to; values in w9-w14; w16 and w17 scratch.
 // Value 6 is SFR, kept in w24 while blocks run.
@@ -239,5 +240,5 @@ void gsuEmitTrampolines(void) {
 }
 
 void gsuEmitFlush(uint8_t* start, uint8_t* end) {
-	__builtin___clear_cache((char*) start, (char*) end);
+	codeMemFlush((char*) start, (char*) end);
 }

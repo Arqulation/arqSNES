@@ -13,6 +13,7 @@
 
 #if GSU_NATIVE
 #include <sys/mman.h>
+#include "codemem.h"
 #endif
 
 enum { JIT_CODE_SIZE = 16 << 20, JIT_BLOCK_MAX = 48, JIT_BYTES = 96, JIT_SET_BITS = 13, JIT_TABLE = 4 << JIT_SET_BITS };
@@ -634,7 +635,7 @@ static bool jitReserve(void) {
 #if GSU_NATIVE
 	jitOps = !gsuJitNative;
 	if (!jitOps) {
-		jitCode = mmap(NULL, JIT_CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		jitCode = mmap(NULL, JIT_CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, CODEMEM_FLAGS, -1, 0);
 		if (jitCode == MAP_FAILED) {
 			jitCode = NULL;
 			jitOps = true;
@@ -651,7 +652,9 @@ static bool jitReserve(void) {
 	gsuJitE = (struct Emitter) { jitCode, jitCode, jitCode + JIT_CODE_SIZE };
 #if GSU_NATIVE
 	if (!jitOps) {
+		codeMemWrite();
 		gsuEmitTrampolines();
+		codeMemRun();
 		gsuEmitFlush(jitCode, gsuJitE.p);
 	}
 #endif
@@ -670,7 +673,10 @@ static __attribute__((noinline)) const void* jitCompile(u32 pc, u8 pipe) {
 	}
 #if GSU_NATIVE
 	if (!jitOps) {
-		return jitCompileNative(pc, pipe);
+		codeMemWrite();
+		const void* code = jitCompileNative(pc, pipe);
+		codeMemRun();
+		return code;
 	}
 #endif
 	return jitCompileOps(pc, pipe);
