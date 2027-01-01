@@ -78,7 +78,9 @@ With an NTT Data Keypad plugged in, L3 (the left stick pressed) opens its keys o
 bottom of the picture, and closes them again (On-Screen Keyboard). The D-pad or either stick moves, A,
 L2 or R2 presses a key, X is C, Start is A, and Y holds a key down until it's pressed again. On a touch
 screen, touch the keys. The game doesn't get that pad meanwhile, so the page buttons, B and A are there
-too. L3 isn't turbo L for that player.
+too. L3 isn't turbo L for that player. R3 (the right stick pressed), or the arrow in the keys' corner,
+moves them to the picture's other end. Keyboard Position is where they open, Keyboard Opacity how much
+of the picture they hide, and Keyboard Typing Buttons can have L and R press keys in place of L2 and R2.
 
 ## Options
 
@@ -121,8 +123,10 @@ with Layer Selection or Channel Selection on.
 | | Channel Selection | Off, On (shows the switches below; Off plays everything) |
 | | Game Boy, MSU-1, Voice 1 to 8 | On, Off (a channel keeps its volume for when it's back on) |
 | Input | On-Screen Keyboard (with an NTT Data Keypad) | On, Off |
+| | Keyboard Opacity | 50%, 10% to 100% in tenths |
+| | Keyboard Position | Bottom, Top |
+| | Keyboard Typing Buttons | Auto (L2 and R2), L and R, L2 and R2 |
 | | Turbo Buttons | Off, A, B, X, Y, A and B, X and Y, all four |
-| | On-Screen Keyboard (with an NTT Data Keypad plugged in) | On, Off |
 | | Turbo Button Period (A, B, X, Y) | 4 frames, 2 to 60 frames |
 | | Turbo L and R Period (L3, R3) | 4 frames, 2 to 60 frames |
 | | Right Stick Turbo | On, Off |

@@ -1132,7 +1132,7 @@ static void readPads(void) {
 	if (oskHas()) {
 		unsigned player = playerOf[keypadPort()];
 		oskUpdate(oskButtons(inputState, player, padHeld(player, RETRO_DEVICE_ID_JOYPAD_L3)));
-		// L2 and R2 press its keys.
+		// L2 and R2 may press its keys.
 		typing = oskTakesPad() && player == 0;
 	}
 	bool fastForward = !netplaySeen && !typing && (padHeld(0, RETRO_DEVICE_ID_JOYPAD_R2) || (!aiming() && padHeld(0, RETRO_DEVICE_ID_JOYPAD_L2)));
@@ -1373,6 +1373,15 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"L3 opens the NTT Data Keypad's keys on the screen. The D-pad or a stick moves, A, L2 or R2 presses, X is "
 		"C, Start is A and Y holds a key; or touch the keys. L3 isn't turbo L then.",
 		NULL, "input", { { "On", NULL }, { "Off", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_snes_osk_opacity", "Keyboard Opacity", NULL,
+		"How much of the picture the on-screen keys hide.",
+		NULL, "input", { OSK_OPACITY_VALUES, { NULL, NULL } }, "50" },
+	{ "arq_snes_osk_place", "Keyboard Position", NULL,
+		"Where on the picture the on-screen keys open. R3, or the arrow in their corner, moves them to the other end.",
+		NULL, "input", { { "bottom", "Bottom" }, { "top", "Top" }, { NULL, NULL } }, "bottom" },
+	{ "arq_snes_osk_type", "Keyboard Typing Buttons", NULL,
+		"The buttons that press the key the highlight is on, besides A. Auto: L2 and R2.",
+		NULL, "input", { { "auto", "Auto" }, { "l_r", "L and R" }, { "l2_r2", "L2 and R2" }, { NULL, NULL } }, "auto" },
 	{ "arq_snes_turbo_buttons", "Turbo Buttons", NULL,
 		"Buttons that repeat while held. L3 and R3 are turbo L and R, and the right stick turbo A, B, X and Y "
 		"(Right Stick Turbo).",
@@ -1520,6 +1529,9 @@ static bool showOptions(void) {
 		{ "arq_snes_port1", !portsChosen },
 		{ "arq_snes_port2", !portsChosen },
 		{ "arq_snes_osk", !loaded || keypadPort() >= 0 },
+		{ "arq_snes_osk_opacity", !loaded || oskHas() },
+		{ "arq_snes_osk_place", !loaded || oskHas() },
+		{ "arq_snes_osk_type", !loaded || oskHas() },
 		{ "arq_snes_layer_bg1", layers },
 		{ "arq_snes_layer_bg2", layers },
 		{ "arq_snes_layer_bg3", layers },
@@ -1987,7 +1999,7 @@ static bool skipThisFrame(void) {
 	return skip;
 }
 
-// The part of a picture shown with the keypad over its bottom: in a picture of its own, as the console's may
+// The part of a picture shown with the keypad over it: in a picture of its own, as the console's may
 // be given again.
 static const u16* withKeypad(const u16* picture, u32* pitch, const struct Shown* part) {
 	static u16* drawn;
@@ -2378,6 +2390,11 @@ static void readOptions(void) {
 	dspGameBoyVolume = volumeOption("arq_snes_volume_gameboy", "gameboy");
 	dspMsu1Volume = volumeOption("arq_snes_volume_msu1", "msu1");
 	dspListenUpdate();
+	const char* const opacity = optionValue(environment, "arq_snes_osk_opacity");
+	oskOpacity(opacity && atoi(opacity) > 0 ? (unsigned) atoi(opacity) : 50);
+	oskAtTop(optionIs(environment, "arq_snes_osk_place", "top"));
+	oskTypeWith(optionIs(environment, "arq_snes_osk_type", "l_r") ? OSK_TYPE_L_R :
+	            optionIs(environment, "arq_snes_osk_type", "l2_r2") ? OSK_TYPE_L2_R2 : OSK_TYPE_AUTO);
 	allowOpposing = optionIs(environment, "arq_snes_opposing", "On");
 	systemFrameAtVblank = !optionIs(environment, "arq_snes_low_latency", "Off");
 	bool leftStick = !optionIs(environment, "arq_snes_left_stick_dpad", "Off");
