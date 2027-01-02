@@ -485,21 +485,29 @@ static bool fastIrqLevel(void) {
 	return valid;
 }
 
-static void fastIrq(void) {
-	if (raiseTo(&cpu.status.irqValid, fastIrqLevel())) {
-		// One still up from before is seen at once.
-		cpu.status.irqHold = !systemFast && !cpu.status.irqLine;
-		cpu.status.irqLine = 1;
-		if (!irqHeld()) {
-			cpu.status.irqTransition = 1;
-		}
+static void fastIrqRaise(void) {
+	// One still up from before is seen at once.
+	cpu.status.irqHold = !systemFast && !cpu.status.irqLine;
+	cpu.status.irqLine = 1;
+	if (!irqHeld()) {
+		cpu.status.irqTransition = 1;
 	}
 }
 
-// Balanced and Fast: new IRQ times or enables take the level where the counters are without raising it,
-// as a place this line has passed doesn't come again; one still ahead is planned for.
+static void fastIrq(void) {
+	if (raiseTo(&cpu.status.irqValid, fastIrqLevel())) {
+		fastIrqRaise();
+	}
+}
+
+// Balanced and Fast: new IRQ times or enables. With an H position they take the level where the counters are
+// without raising it, as a place this line has passed doesn't come again; one still ahead is planned for.
+// Without one the whole line is the place: an IRQ enabled, or moved to it, on its line is raised there.
 static void fastIrqSettle(void) {
-	cpu.status.irqValid = fastIrqLevel();
+	bool raised = raiseTo(&cpu.status.irqValid, fastIrqLevel());
+	if (raised && !cpu.io.hirqEnable) {
+		fastIrqRaise();
+	}
 	cpuFastReplan();
 }
 
