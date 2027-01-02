@@ -1252,7 +1252,7 @@ static void drawCrosshairs(void) {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_snes_mode", "Mode", NULL,
-		"Exact: clock for clock, as ares. Balanced: same results, faster. Fast: its own renderer, fastest; "
+		"Exact: clock for clock, as ares. Balanced: nearly the same results, faster. Fast: its own renderer, fastest; "
 		"differences too small to see. States load in any mode.",
 		NULL, "system", { { "Fast", NULL }, { "Balanced", NULL }, { "Exact", NULL }, { NULL, NULL } }, "Fast" },
 	{ "arq_snes_region", "Region", NULL,
